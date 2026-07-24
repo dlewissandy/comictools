@@ -1016,3 +1016,34 @@ async def test_the_mark_bench_opens_on_the_light_table(user: User) -> None:
     await user.should_see("THE ROUGH")               # the real bench, layers and all
     await user.should_see("Ink this rough")          # the proof door
     await user.should_not_see("Stamp the credits")   # a mark wears no trade dress
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_face_filters_layer_the_book(user: User) -> None:
+    """THE FACE FILTERS: the book opens with all three faces on (every panel
+    wearing its most polished face); PROOFS and ROUGHS toggle off; BEATS is
+    the floor — clicking it reads the bare script."""
+    main.LocalStorage = _TmpStorage
+    sel = [{"name": "Series", "id": None, "kind": "all-series"},
+           {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"},
+           {"name": "C", "id": "witchlight-carnival", "kind": "issue"}]
+    json.dump({"selection": sel, "messages": [], "dark_mode": False},
+              open(gui_state.STATE_FILEPATH, "w"))
+    await user.open(_url_for(sel))
+    await user.should_see("COLOPHON")
+
+    def lit(marker):
+        el = next(iter(user.find(marker=marker).elements))
+        return 'dial-chip--on' in getattr(el, '_classes', [])
+
+    assert lit('detail-beats') and lit('detail-roughs') and lit('detail-proofs'), \
+        "the book opens with every face on — its most polished self"
+    user.find(marker='detail-proofs').click()
+    await user.should_see("COLOPHON")
+    assert lit('detail-roughs') and not lit('detail-proofs'), "PROOFS toggles off"
+    assert lit('detail-beats'), "the words never come off"
+    user.find(marker='detail-beats').click()
+    await user.should_see("COLOPHON")
+    assert lit('detail-beats') and not lit('detail-roughs') and not lit('detail-proofs'), \
+        "BEATS alone reads the bare script"

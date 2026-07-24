@@ -29,6 +29,103 @@ from gui.messaging import post_user_message
 from gui.selection import SelectionItem, SelectedKind
 
 
+def insert_panel_beside(storage, series_id, issue_id, scene_id, panel_id,
+                        offset, aspect=None, beat='', description='',
+                        shape_locked=False):
+    """A NEW PANEL lands beside its neighbor (offset 0 = before, 1 = after)
+    and the siblings renumber — the book reflows.  Bare by default: an
+    unwritten panel whose script waits to be penciled in.  Returns the new
+    Panel, or None when the neighbor is gone."""
+    sibs = sorted(storage.read_all_objects(Panel, primary_key={
+        "series_id": series_id, "issue_id": issue_id, "scene_id": scene_id}),
+        key=lambda p: p.panel_number)
+    i = next((j for j, p in enumerate(sibs) if p.panel_id == panel_id), None)
+    if i is None:
+        return None
+    neighbor = sibs[i]
+    new_panel = Panel(
+        # create_object assigns the real unique id — this is a placeholder
+        panel_id='unassigned', issue_id=issue_id, series_id=series_id,
+        scene_id=scene_id, name='Unwritten panel',
+        beat=beat, description=description,
+        aspect=(aspect or neighbor.aspect), panel_number=i + offset + 1,
+        character_references=[], narration=[], dialogue=[],
+        image=None, reference_images=[])
+    if shape_locked:
+        new_panel.shape_locked = True
+    storage.create_object(new_panel)
+    sibs.insert(i + offset, new_panel)
+    for j, p in enumerate(sibs):
+        if p.panel_number != j + 1:
+            p.panel_number = j + 1
+            storage.update_object(p)
+    return new_panel
+
+
+def panel_from_dropped_image(state, storage, series_id, issue_id, scene_id,
+                             panel_id, e, note=lambda text: None):
+    """A DROPPED IMAGE BECOMES A PANEL, right after its neighbor: the
+    picture lays on the new panel's light table as the background plate,
+    the frame takes (and LOCKS) the image's own shape, and the panel
+    description is written from the picture on the drawing board — the
+    studio never freezes waiting for words.  Returns the new Panel."""
+    import io
+    from PIL import Image as _Image
+    data = e.content.read()
+    try:
+        with _Image.open(io.BytesIO(data)) as im:
+            ratio = im.width / max(im.height, 1)
+    except Exception:
+        note("⚠️ that file doesn't read as an image — nothing was added")
+        return None
+    aspect = (FrameLayout.LANDSCAPE if ratio > 1.15 else
+              FrameLayout.PORTRAIT if ratio < 0.87 else FrameLayout.SQUARE)
+    new_panel = insert_panel_beside(storage, series_id, issue_id, scene_id,
+                                    panel_id, 1, aspect=aspect, shape_locked=True)
+    if new_panel is None:
+        note("⚠️ that panel is gone — reopen the book and drop again")
+        return None
+    locator = storage.upload_image(obj=new_panel, name=e.name,
+                                   data=io.BytesIO(data), mime_type=e.type)
+    fresh = storage.read_object(Panel, new_panel.primary_key) or new_panel
+    stem = os.path.splitext(os.path.basename(e.name or ''))[0]
+    fresh.name = (stem.replace('-', ' ').replace('_', ' ').strip()
+                  or 'Dropped panel')
+    fresh.figure_images['background/plate'] = locator
+    storage.update_object(fresh)
+    note(f"🆕 the dropped image became panel {fresh.panel_number} — it lies "
+         f"on the light table as the background, the frame locked to the "
+         f"image's own shape")
+
+    # THE WORDS FROM THE PICTURE, off the event loop: the description lands
+    # when it lands; the panel already stands
+    pk = dict(fresh.primary_key)
+
+    def job():
+        from helpers.generator import invoke_generate_api
+        return str(invoke_generate_api(
+            "Describe what this comic panel SHOWS, as a visual description "
+            "an artist could re-ink faithfully: subject, action, staging, "
+            "setting, lighting, palette.  Present tense, comics vocabulary "
+            "(panel, frame, figure — never camera talk).  One short "
+            "paragraph.", image=locator))
+
+    def after(desc):
+        if not (desc or '').strip():
+            return
+        p2 = storage.read_object(Panel, pk)
+        if p2 is None:
+            return
+        p2.description = desc.strip()
+        storage.update_object(p2)
+        state.is_dirty = True
+        note("✍️ wrote the dropped panel's description from its picture")
+    from helpers.render_queue import enqueue_renders
+    enqueue_renders(state, [("describing the dropped panel", job, after)],
+                    role='the Editor')
+    return fresh
+
+
 def view_issue(state: APPState):
     selection = state.selection
     storage = state.storage
@@ -51,9 +148,21 @@ def view_issue(state: APPState):
     # ---- view state: detail dial + remembered spot ----------------------
     if not hasattr(state, '_book_detail'):
         state._book_detail = {}
+    if not hasattr(state, '_book_faces'):
+        state._book_faces = {}
     if not hasattr(state, '_book_anchor'):
         state._book_anchor = {}
-    detail = state._book_detail.get(issue_id, 'beats')
+    detail = state._book_detail.get(issue_id, 'book')
+    # an older session stored a single altitude — it maps onto the filters
+    if detail in ('beats', 'roughs', 'proofs'):
+        state._book_faces[issue_id] = {'beats'} | ({detail} - {'beats'})
+        detail = 'book'
+        state._book_detail[issue_id] = detail
+    # THE FACE FILTERS: every panel shows its most polished selected face
+    # (proof over rough over beat).  BEATS is the floor — the words are
+    # always on, because a comic page is never blank: before art exists,
+    # the script speaks.  ROUGHS and PROOFS layer over it as toggles.
+    faces = state._book_faces.setdefault(issue_id, {'beats', 'roughs', 'proofs'})
 
     def set_detail(d):
         state._book_detail[issue_id] = d
@@ -62,6 +171,10 @@ def view_issue(state: APPState):
         # destination (the 'N panels' chip anchors the scene's first panel)
         state._book_anchor.setdefault(issue_id, 'masthead-top')
         state.refresh_details()
+
+    def set_faces(f):
+        state._book_faces[issue_id] = {'beats'} | set(f)
+        set_detail('book')
 
     def remember_spot(anchor):
         state._book_anchor[issue_id] = anchor
@@ -167,6 +280,29 @@ def view_issue(state: APPState):
                   position='bottom', timeout=4000)
 
     # ---- mutations -------------------------------------------------------
+    def add_panel_beside(scene_id, panel_id, offset):
+        p = insert_panel_beside(storage, series_id, issue_id, scene_id,
+                                panel_id, offset)
+        if p is not None:
+            receipt(f"🆕 a new panel opened {'before' if offset == 0 else 'after'} "
+                    f"its neighbor — pencil its script in")
+
+    def add_panel_from_image(scene_id, panel_id):
+        from gui.elements import studio_dialog, uploader_card
+        with studio_dialog('Add a panel from an image', min_w=380, max_w=520) as dlg:
+            ui.label("Drop a picture — it becomes a NEW panel right after this "
+                     "one.  The image lays on its light table as the background, "
+                     "the frame locks to the image's own shape, and the panel "
+                     "description is written from the picture.").classes('text-sm')
+
+            def on_upload(ev):
+                dlg.close()
+                panel_from_dropped_image(state, storage, series_id, issue_id,
+                                         scene_id, panel_id, ev, note=receipt)
+            uploader_card(state, on_upload=on_upload,
+                          label='Drop the panel art here')
+        dlg.open()
+
     def move_beat(scene_id, panel_id, d):
         sibs = sorted(storage.read_all_objects(Panel, primary_key={
             "series_id": series_id, "issue_id": issue_id, "scene_id": scene_id}),
@@ -214,7 +350,7 @@ def view_issue(state: APPState):
         # step through the REAL anchor spots — and the STRIDE matches the
         # altitude the author stands at: on SCRIPTS a whole story at a
         # time (each story's last scene), on scenes/panels one scene
-        detail = (getattr(state, '_book_detail', None) or {}).get(issue_id, 'beats')
+        detail = (getattr(state, '_book_detail', None) or {}).get(issue_id, 'book')
         if detail == 'stories':
             _real = {st.story_id for st in stories_all}
             _by = {}
@@ -290,7 +426,8 @@ def view_issue(state: APPState):
                          on_click=lambda _, s=sc: post_user_message(
                              state, f"I would like to delete scene '{s.name}'."))
 
-    def tile(scene_id, panel_id, x, y, w, h, grid_h=10.0, cap_scene=None, mode='beats'):
+    def tile(scene_id, panel_id, x, y, w, h, grid_h=10.0, cap_scene=None,
+             faces=frozenset(('beats',))):
         p = panel_of.get(panel_id)
         live_h = TRIM_H - 2 * MY
         box = (f'left: {(MX + x) / TRIM_W * 100:.2f}%; '
@@ -309,28 +446,22 @@ def view_issue(state: APPState):
         with t:
             if p is None:
                 ui.label('missing panel').classes('tile-beat text-xs text-gray-400')
-            elif mode == 'roughs':
-                # ROUGHS: the composed light-table rough of any panel that has
-                # one — shown even when the proof is already inked
-                from helpers.rough_face import rough_face
-                rough = rough_face(storage, p, scene_by_id.get(scene_id))
-                if rough:
-                    ui.image(source=rough).props('fit=cover').classes('absolute inset-0 w-full h-full')
-                    ui.label('ROUGH').classes('tile-rough-tag')
-                else:
-                    _beat_text()
-            elif mode == 'proofs':
-                # PROOFS: the inked proof if there is one, else a PLACEHOLDER —
-                # never the rough (that lives in the ROUGHS view)
-                if p.image and os.path.exists(p.image):
-                    ui.image(source=p.image).props('fit=cover').classes('absolute inset-0 w-full h-full')
-                else:
-                    with ui.element('div').classes('tile-placeholder'):
-                        ui.icon('image_not_supported').classes('tile-placeholder__icon')
-                        ui.label('no proof yet').classes('tile-placeholder__label')
             else:
-                # BEATS: just the beat, the words of the moment
-                _beat_text()
+                # THE MOST POLISHED SELECTED FACE: proof over rough over beat
+                # — the filters say which levels compete, the words are the
+                # floor that never comes off
+                shown = None
+                if 'proofs' in faces and p.image and os.path.exists(p.image):
+                    ui.image(source=p.image).props('fit=cover').classes('absolute inset-0 w-full h-full')
+                    shown = 'proof'
+                if shown is None and 'roughs' in faces:
+                    from helpers.rough_face import rough_face
+                    rough = rough_face(storage, p, scene_by_id.get(scene_id))
+                    if rough:
+                        ui.image(source=rough).props('fit=cover').classes('absolute inset-0 w-full h-full')
+                        shown = 'rough'
+                if shown is None:
+                    _beat_text()
             if cap_scene is not None:
                 cap = ui.label(f'{cap_scene.scene_number} · {cap_scene.name}'.upper()).classes('tile-cap')
                 with cap:
@@ -340,13 +471,14 @@ def view_issue(state: APPState):
                 # THE PENCIL is context-aware AND non-destructive: "Rough it"
                 # shows ONLY while the panel has no rough — the instant one
                 # exists the pencil becomes "Proof it" (in every view), so a
-                # click can never clobber a rough.  PROOFS proofs even with no
-                # rough (a take from the beat).  Rebuilding a rough from scratch
-                # is the guarded "Re-rough" in the menu below.  Both fire the
-                # light table's OWN action (build_table_flow / ink) via the
-                # book -> board hop — one code path, no copy that can drift.
+                # click can never clobber a rough.  An INKING FOCUS (proofs
+                # on, roughs off) proofs even with no rough (a take from the
+                # beat).  Rebuilding a rough from scratch is the guarded
+                # "Re-rough" in the menu below.  Both fire the light table's
+                # OWN action (build_table_flow / ink) via the book -> board
+                # hop — one code path, no copy that can drift.
                 _has_rough = bool(p.figure_images)
-                if _has_rough or mode == 'proofs':
+                if _has_rough or ('proofs' in faces and 'roughs' not in faces):
                     _icon, _tip = 'brush', 'Proof it — render a take on the light table'
                     _act = 'proof'
                 else:
@@ -398,6 +530,16 @@ def view_issue(state: APPState):
                             ui.menu_item('Move later in the scene ▸',
                                          on_click=lambda *_, s=scene_id, pid=panel_id:
                                          move_beat(s, pid, 1)).props('dense')
+                            ui.separator()
+                            ui.menu_item('◂ Add a panel before',
+                                         on_click=lambda *_, s=scene_id, pid=panel_id:
+                                         add_panel_beside(s, pid, 0)).props('dense')
+                            ui.menu_item('Add a panel after ▸',
+                                         on_click=lambda *_, s=scene_id, pid=panel_id:
+                                         add_panel_beside(s, pid, 1)).props('dense')
+                            ui.menu_item('Add a panel from an image…',
+                                         on_click=lambda *_, s=scene_id, pid=panel_id:
+                                         add_panel_from_image(s, pid)).props('dense')
                             ui.menu_item('Edit the script…',
                                          on_click=lambda *_, s=scene_id, p=p: edit_text_dialog(
                                              f'Panel {p.panel_number} — {p.name}', p.beat,
@@ -915,7 +1057,7 @@ def view_issue(state: APPState):
                     ui.chip(f'{len(panels)} panels', icon='grid_on').props('dense outline clickable size=sm') \
                         .tooltip('See the panels on the page') \
                         .on('click', lambda _, ps=panels: (remember_spot(f'panel-{ps[0].panel_id}'),
-                                                           set_detail('beats')))
+                                                           set_detail('book')))
                 elif text and wc < 25:
                     ui.chip('develop it with me', icon='forum').props('dense outline clickable size=sm') \
                         .tooltip("It's thin — I'll interview you and we'll build it out") \
@@ -1095,21 +1237,41 @@ def view_issue(state: APPState):
             with ui.row().classes('w-full flex-nowrap items-center').style('gap: 12px;'):
                 from gui.light_table import style_swatch
                 style_swatch(state, issue, shared_with='the whole issue')
-                # THE DETAIL DIAL: read the book at five altitudes — scripts,
-                # scenes, beats (the text), roughs (the composed pencils), proofs
-                # (the bound book).  The production truth lives on the colophon now.
+                # THE DETAIL DIAL: two altitudes read the book as pages of
+                # words (SCRIPTS, SCENES); the book itself wears FACE FILTERS
+                # — every panel shows its most polished selected face (proof
+                # over rough over beat).  BEATS is the floor and never comes
+                # off (a comic page is never blank: before art exists the
+                # script speaks); clicking it reads the bare script.  The
+                # production truth lives on the colophon now.
                 with ui.row().classes('items-center flex-nowrap').style('gap: 4px;'):
-                    for key, label, hint in (('stories', 'SCRIPTS', 'the written scripts'),
-                                             ('scenes', 'SCENES', 'scene manuscript pages'),
-                                             ('beats', 'BEATS', 'the beat of every panel, laid out'),
-                                             ('roughs', 'ROUGHS', 'the composed rough of every panel that has one'),
-                                             ('proofs', 'PROOFS', 'the inked panels; the rest as placeholders')):
+                    for key, label, hint in (('stories', 'SCRIPTS', 'Read the written scripts'),
+                                             ('scenes', 'SCENES', 'Read the scene manuscript pages')):
                         chip = ui.element('div').classes('dial-chip' + (' dial-chip--on' if detail == key else ''))
                         chip.mark(f'detail-{key}')
                         with chip:
                             ui.label(label)
-                        chip.tooltip(f'Read the book as {hint}')
+                        chip.tooltip(hint)
                         chip.on('click', lambda _, k=key: set_detail(k))
+                    for key, label, hint in (
+                            ('beats', 'BEATS', 'The words are always on — click to read '
+                                               'the bare script (pencils and inks off)'),
+                            ('roughs', 'ROUGHS', 'Lay the composed pencils over the words'),
+                            ('proofs', 'PROOFS', 'Lay the inked panels over everything')):
+                        lit = detail == 'book' and (key == 'beats' or key in faces)
+                        chip = ui.element('div').classes('dial-chip' + (' dial-chip--on' if lit else ''))
+                        chip.mark(f'detail-{key}')
+                        with chip:
+                            ui.label(label)
+                        chip.tooltip(hint)
+                        if key == 'beats':
+                            chip.on('click', lambda _: set_faces(set()))
+                        else:
+                            # from SCRIPTS/SCENES a face chip ENTERS the book
+                            # with that face on; inside the book it toggles
+                            chip.on('click', lambda _, k=key: set_faces(
+                                (faces | {k}) if detail != 'book'
+                                else (faces ^ {k})))
                 ui.space()
                 ui.button(icon='tune').props('flat round dense') \
                     .tooltip('Layout feel — density, verticality, irregularity, variety') \
@@ -1184,7 +1346,7 @@ def view_issue(state: APPState):
                     for ins in inserts_by_anchor.get(sc.scene_number, []):
                         _h = insert_sheet(ins)
                     insert_door(sc.scene_number, host=_h)
-            elif detail in ('beats', 'roughs', 'proofs'):
+            elif detail == 'book':
                 # THE BOOK FLOWS CONTINUOUSLY: beats pack across page turns the
                 # way text reflows across lines — turning, resizing, or moving
                 # a panel carries neighbors onto the next or previous page.
@@ -1273,7 +1435,7 @@ def view_issue(state: APPState):
                     with ui.element('div').classes('book-page') as sheet:
                         for key, x, y, w, h in cells:
                             tile(key[0], key[1], x, y, w, h, grid_h,
-                                 cap_scene=first_tiles.get(key[1]), mode=detail)
+                                 cap_scene=first_tiles.get(key[1]), faces=faces)
                         ui.label(str(folio)).classes('page-folio')
                         ordered = [k[1] for k, x, y, _w, _h in sorted(
                             ((k, x, y, w2, h2) for k, x, y, w2, h2 in cells),
@@ -1482,7 +1644,7 @@ def view_issue(state: APPState):
                                             gauge('laid', sr.laid, sr.panels)
                                             gauge('rough', sr.roughed, sr.panels)
                                             gauge('inked', sr.inked, sr.panels)
-                                row.on('click', lambda _, a=sr.anchor: open_to(a, 'beats'))
+                                row.on('click', lambda _, a=sr.anchor: open_to(a, 'book'))
 
                     # LOOSE ENDS the stages don't track — an unbroken story,
                     # drifted script, placeholder lettering, un-rendered inserts

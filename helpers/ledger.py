@@ -24,7 +24,7 @@ class LedgerLine:
     count: int = 0               # how many things this line still counts
     items: list[str] = field(default_factory=list)   # per-offender phrases (agent-facing detail)
     anchor: str | None = None    # data-banchor of the first offender in the open book
-    detail: str | None = None    # the dial stop that shows it ('stories'|'scenes'|'beats')
+    detail: str | None = None    # the dial stop that shows it ('stories'|'scenes'|'book')
 
 
 @dataclass
@@ -118,7 +118,7 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
             else f"{len(bare)} scene{'s' if len(bare) != 1 else ''} still to break down",
             count=len(bare),
             items=[f"scene '{sc.name}' has no panels yet" for sc in bare],
-            anchor=f'scene-{bare[0].scene_id}' if bare else None, detail='beats'))
+            anchor=f'scene-{bare[0].scene_id}' if bare else None, detail='book'))
 
     # THE PANELS: every panel inked
     all_panels = [p for sc in scenes for p in panels_by_scene[sc.scene_id]]
@@ -130,7 +130,7 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
             text=f'{inked} of {len(all_panels)} panels inked',
             count=len(unrendered),
             items=[f"panel {p.panel_number} ('{p.name}') is not inked" for p in unrendered],
-            anchor=f'panel-{unrendered[0].panel_id}' if unrendered else None, detail='beats'))
+            anchor=f'panel-{unrendered[0].panel_id}' if unrendered else None, detail='book'))
 
     # THE LETTERS: scaffold text must never reach print
     holders: list[tuple[str, str]] = []      # (phrase, anchor)
@@ -152,7 +152,7 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
             text=f"placeholder lettering on {len(holders)} board{'s' if len(holders) != 1 else ''} "
                  f"— write the real words",
             count=len(holders), items=[h[0] for h in holders],
-            anchor=holders[0][1], detail='beats'))
+            anchor=holders[0][1], detail='book'))
 
     # THE COVERS: a book needs a face
     front = cover_at.get('front')
@@ -189,7 +189,7 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
             count=len(unrendered_ins),
             items=[f"insert '{i.name}' ({i.kind}) is not rendered" for i in unrendered_ins],
             anchor=f'insert-{unrendered_ins[0].insert_id}' if unrendered_ins else None,
-            detail='beats'))   # scene-anchored inserts only render at scenes/panels
+            detail='book'))   # scene-anchored inserts only render at scenes/panels
 
     # THE PAGES: every panel placed on a page
     if all_panels:
@@ -202,6 +202,6 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
             else f"{len(unplaced)} panel{'s' if len(unplaced) != 1 else ''} loose "
                  f"— the pages need restitching" if unplaced
             else 'the pages reference panels that no longer exist — restitch',
-            count=len(unplaced) or len(dangling), detail='beats'))
+            count=len(unplaced) or len(dangling), detail='book'))
 
     return Ledger(lines=lines)
