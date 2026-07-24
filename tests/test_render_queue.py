@@ -51,6 +51,11 @@ async def test_quote_then_background_render(storage, mock_imaging, unrendered_pa
 
 @pytest.mark.asyncio
 async def test_nothing_to_render(storage, mock_imaging, tmp_path):
+    # SETTLE THE LAYOUT FIRST, like the tool itself does — a reflow may
+    # unproof takes drawn for another frame, so paint AFTER the layout
+    # stands or the paint job undoes itself
+    from helpers.stitcher import remember_stitch
+    remember_stitch(storage, WL, CARN)
     # construct the precondition rather than assuming it: give every
     # unrendered panel artwork in the test copy of the data
     for sc in storage.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN}):

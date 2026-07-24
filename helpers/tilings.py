@@ -116,6 +116,16 @@ def all_tilings() -> list[dict]:
 
 def swatches_for(count: int, spread: int = 0) -> list[dict]:
     """Tilings with exactly `count` pieces (± spread when nearby layouts
-    should show too).  From the CANONICAL book — the picker shows one twin per
-    class; the flow (all_tilings) uses them all."""
+    should show too).  From the CANONICAL book — one twin per class."""
     return [e for e in swatch_book() if abs(e["count"] - count) <= spread]
+
+
+def variants_for(count: int) -> list[dict]:
+    """EVERY DISTINCT tiling with exactly `count` pieces — mirrors and 180°
+    twins included, each a real choice (a splash on the left reads
+    differently from its mirror on the right).  Ordered so a symmetry
+    class's twins sit side by side in the book."""
+    out = [e for e in all_tilings() if e["count"] == count]
+    out.sort(key=lambda e: (_canon(tuple(tuple(p) for p in e["pieces"])),
+                            e["pieces"]))
+    return out

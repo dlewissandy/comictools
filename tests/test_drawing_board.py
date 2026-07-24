@@ -281,3 +281,21 @@ def test_honor_frame_keeps_the_art_in_its_berth(tmp_path):
     assert out.size == (612, 612), "the paper grew by the padding"
     assert out.getpixel((306, 306))[0] > 150, "the art's centre survives verbatim"
     assert out.getpixel((10, 10))[2] > 150, "the margins are the model's to paint"
+
+
+def test_swatch_variants_show_every_distinct_twin():
+    """The picker leafs EVERY distinct tiling for a page count — mirrors and
+    180° twins each a real choice — grouped so a family sits together."""
+    from helpers.tilings import variants_for, swatches_for, all_tilings, _canon
+    assert len(variants_for(15)) == 1, "the all-squares page has no distinct twin"
+    assert len(variants_for(4)) == 7 and len(swatches_for(4)) == 3, \
+        "asymmetric families contribute every twin"
+    assert sum(len(variants_for(c)) for c in range(4, 16)) == len(all_tilings())
+    fams = [_canon(tuple(tuple(p) for p in e["pieces"])) for e in variants_for(8)]
+    seen, blocks = set(), 0
+    for f in fams:
+        if not seen or f != last:
+            assert f not in seen, "a family's twins sit in ONE block"
+            seen.add(f); blocks += 1
+        last = f
+    assert blocks == len(set(fams))

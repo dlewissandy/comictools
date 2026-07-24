@@ -843,6 +843,53 @@ def update_scene_story(wrapper: RunContextWrapper[APPState], series_id: str, iss
     return update_attribute(wrapper=wrapper, cls=SceneModel, primary_key=pk, attribute="story", value=story)
 
 
+@function_tool
+def update_scene_page_budget(wrapper: RunContextWrapper[APPState], series_id: str, issue_id: str, scene_id: str, pages: Optional[int]) -> str:
+    """
+    Set a scene's PAGE BUDGET: its panels flow into exactly this many
+    exact-fill pages (the scene opens on a fresh page and closes at a page
+    turn).  A budget that can't be filled (each tiled page holds 4-15
+    panels) falls back to a flowed layout with an advisory note.
+
+    Args:
+        series_id (str): The ID of the comic series.
+        issue_id (str): The ID of the issue the scene belongs to.
+        scene_id (str): The ID of the scene.
+        pages (Optional[int]): How many pages the scene must fill.  None
+            removes the budget and lets the scene flow freely.
+
+    Returns:
+        A status message indicating the result of the update.
+    """
+    pk = {"series_id": series_id, "issue_id": issue_id, "scene_id": scene_id}
+    return update_attribute(wrapper=wrapper, cls=SceneModel, primary_key=pk,
+                            attribute="page_budget", value=pages)
+
+
+@function_tool
+def update_story_page_budget(wrapper: RunContextWrapper[APPState], series_id: str, issue_id: str, story_id: str, pages: Optional[int]) -> str:
+    """
+    Set a story's PAGE BUDGET: its scenes' panels flow together into
+    exactly this many exact-fill panel pages (budgeted scenes inside the
+    story carve their pages out of this total; bare-scene manuscript pages
+    and inserts ride extra).
+
+    Args:
+        series_id (str): The ID of the comic series.
+        issue_id (str): The ID of the issue the story belongs to.
+        story_id (str): The ID of the story.
+        pages (Optional[int]): How many panel pages the story must fill.
+            None removes the budget and lets the story flow freely.
+
+    Returns:
+        A status message indicating the result of the update.
+    """
+    from schema import Story
+    pk = {"series_id": series_id, "issue_id": issue_id, "story_id": story_id}
+    return update_attribute(wrapper=wrapper, cls=Story, primary_key=pk,
+                            attribute="page_budget", value=pages)
+
+
 # -------------------------------------------------------------------------
 # PANEL UPDATES
 # -------------------------------------------------------------------------

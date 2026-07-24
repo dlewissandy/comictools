@@ -20,6 +20,7 @@ class SceneModel(BaseModel):
     scene_number: int = Field(..., description="The scene number.   Default to 1")
 
     # PRODUCTION METADATA (all optional so pre-existing scenes still load)
+    page_budget: Optional[int] = Field(None, description="The scene's PAGE BUDGET: flow this scene's panels into exactly this many exact-fill pages (the scene starts on a fresh page and ends at a page turn).  None lets it flow freely.  Default None.")
     setting_id: Optional[str] = Field(None, description="The setting where this scene takes place.  Default to None.")
     setting_shot_id: Optional[str] = Field(None, description="Which named SHOT of the setting this scene uses (angle + time of day); None means the establishing master.  Default to None.")
     time_of_day: Optional[str] = Field(None, description="The time of day of the scene's setting, e.g. 'day', 'night', 'dusk'.  Default to None.")

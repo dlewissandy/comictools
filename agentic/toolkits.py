@@ -76,6 +76,8 @@ from agentic.tools.deleter import delete_story, delete_insert
 from agentic.tools.updater import update_story, update_insert, update_cover_letters
 from agentic.tools.imaging import generate_insert_art, generate_character_exemplar
 from agentic.tools.updater import (
+    update_scene_page_budget,
+    update_story_page_budget,
     update_scene_setting,
     update_scene_cast,
     update_panel_cast,
@@ -294,6 +296,8 @@ TOOLKITS: dict[str,list[Tool]] = {
         # Update
         update_issue_name,
         update_issue_story,
+        update_scene_page_budget,
+        update_story_page_budget,
         update_scene_setting,
         update_scene_cast,
         update_scene_blocking,
@@ -411,6 +415,7 @@ TOOLKITS: dict[str,list[Tool]] = {
         # Update
         update_scene_name,
         update_scene_story,
+        update_scene_page_budget,
         update_scene_setting,
         update_scene_cast,
         update_scene_blocking,

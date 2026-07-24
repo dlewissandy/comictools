@@ -433,6 +433,44 @@ def view_issue(state: APPState):
     TRIM_W, TRIM_H = 6.625, 10.1875
     MX, MY = (TRIM_W - 6.0) / 2, (TRIM_H - 10.0) / 2
 
+    def set_scene_budget(sc, pages):
+        fresh = storage.read_object(SceneModel, sc.primary_key)
+        if fresh is None:
+            return
+        fresh.page_budget = pages
+        storage.update_object(fresh)
+        receipt(f"📐 scene '{fresh.name}' " +
+                (f"is budgeted at {pages} page{'s' if pages != 1 else ''} — "
+                 f"it opens on a fresh page and fills exactly that many"
+                 if pages else "flows freely again — no page budget"))
+
+    def set_story_budget(st, pages):
+        fresh = storage.read_object(Story, st.primary_key)
+        if fresh is None:
+            return
+        fresh.page_budget = pages
+        storage.update_object(fresh)
+        receipt(f"📐 story '{fresh.name}' " +
+                (f"is budgeted at {pages} panel page{'s' if pages != 1 else ''} — "
+                 f"its scenes flow together to fill exactly that many"
+                 if pages else "flows freely again — no page budget"))
+
+    def _budget_items(current, apply):
+        """'let it flow' + 1..12, the current choice checked."""
+        ui.menu_item(('✓ ' if not current else '') + 'let it flow — no budget',
+                     on_click=lambda _: apply(None)).props('dense')
+        for k in range(1, 13):
+            ui.menu_item(('✓ ' if current == k else '') + f'{k} page{"s" if k != 1 else ""}',
+                         on_click=lambda _, k=k: apply(k)).props('dense')
+
+    def budget_menu_items(current, apply, what):
+        """The page-budget submenu: a budget needs its own pages, so the
+        flow seams around whatever carries one."""
+        with ui.menu_item(f"Pages for this {what}"
+                          + (f" — {current}" if current else "")).props('dense'):
+            with ui.menu().props('auto-close anchor="top end" self="top start"'):
+                _budget_items(current, apply)
+
     def scene_menu(sc):
         """Everything a scene needs, hanging off its caption box."""
         with ui.menu():
@@ -441,6 +479,8 @@ def view_issue(state: APPState):
                                                        anchor=f'scene-{s.scene_id}'))
             ui.menu_item('Move the scene earlier', on_click=lambda _, s=sc: move_scene(s, -1))
             ui.menu_item('Move the scene later', on_click=lambda _, s=sc: move_scene(s, 1))
+            budget_menu_items(getattr(sc, 'page_budget', None),
+                              lambda pages, s=sc: set_scene_budget(s, pages), 'scene')
             ui.menu_item('Add a panel to this scene',
                          on_click=lambda _, s=sc: post_user_message(
                              state, f"Add another panel to scene '{s.name}'."))
@@ -729,6 +769,21 @@ def view_issue(state: APPState):
                 footer_btn('folder_open', f'{_rlabel()} — the manuscript on disk',
                            lambda _, o=(story if story is not None else issue):
                            _reveal(_rtarget(storage, o)))
+                if story is not None:
+                    # THE STORY'S PAGE BUDGET: its scenes' panels flow
+                    # together into exactly this many panel pages
+                    _pb = getattr(story, 'page_budget', None)
+                    _chip = ui.chip((f'{_pb} page{"s" if _pb != 1 else ""}'
+                                     if _pb else 'pages: flow'),
+                                    icon='auto_stories') \
+                        .props('dense outline clickable size=sm')
+                    _chip.tooltip("The story's page budget — its scenes' panels "
+                                  "flow together into exactly this many panel "
+                                  "pages (manuscript slips and inserts ride extra)")
+                    with _chip:
+                        with ui.menu().props('auto-close'):
+                            _budget_items(_pb, lambda pages, s=story:
+                                          set_story_budget(s, pages))
                 if text and wc < 80:
                     ui.chip('develop it with me', icon='forum').props('dense outline clickable size=sm') \
                         .tooltip("It's thin — I'll interview you and we'll build it out") \
@@ -1176,10 +1231,13 @@ def view_issue(state: APPState):
         """THE LAYOUT SWATCH BOOK: every exact-fill layout for this page's
         panel count, as printer's swatches — pick one and the panels take
         its shapes in reading order (the book reflows around them)."""
-        from helpers.tilings import swatches_for, PIECE_PANEL, W as TW, H as TH
+        from helpers.tilings import variants_for, PIECE_PANEL, W as TW, H as TH
         panels = [panel_of[pid] for pid in ordered_panel_ids if pid in panel_of]
         n = len(panels)
-        swatches = swatches_for(n)
+        # EVERY DISTINCT variant is a real choice — mirrors and 180° twins
+        # included (a splash on the left reads differently from its mirror),
+        # ordered so a family's twins sit side by side
+        swatches = variants_for(n)
         from gui.elements import studio_dialog
         with studio_dialog(f'THE SWATCH BOOK — {n}-PANEL PAGES', min_w=560, max_w=860) as dlg:
             if not swatches:
@@ -1187,9 +1245,10 @@ def view_issue(state: APPState):
                          f"exact fills exist for 4 to 15.  Add or remove a panel, "
                          f"or let the book keep flowing.").classes('text-sm q-mt-sm')
             else:
-                ui.label(f"{len(swatches)} layouts fill the page exactly.  Pick one — "
-                         f"these panels take its shapes in reading order and the "
-                         f"book reflows.").classes('text-sm q-mt-sm')
+                ui.label(f"{len(swatches)} layouts fill the page exactly — mirrored "
+                         f"and rotated twins each shown as their own choice.  Pick "
+                         f"one: these panels take its shapes in reading order and "
+                         f"the book reflows.").classes('text-sm q-mt-sm')
 
             def apply(tiling):
                 # THE PINNED PAGE: the picked swatch is written VERBATIM as
@@ -1391,17 +1450,28 @@ def view_issue(state: APPState):
                 # Bare scenes and inserts hold their place as full pages.  The
                 # SAME layout serves both altitudes — BEATS fills each tile with
                 # the beat's words, ROUGHS with the composed pencils.
-                from helpers.stitcher import flow_run, AR, resolve_layout_feel
+                from helpers.stitcher import (flow_run, AR, resolve_layout_feel,
+                                              budget_seam, assign_run_budgets)
+                from schema import Story as _Story
                 _by_scene = bool(getattr(issue, 'layout_by_scene', False))
+                _stories_by_id = {st.story_id: st for st in stories_all}
                 segments, run = [], []
+                _run_scenes: list = []
+                _flow_scene_lists: list = []
+                _prev_contrib = None
 
                 def flush():
-                    nonlocal run
+                    nonlocal run, _run_scenes
                     if run:
                         segments.append(('flow', run))
-                        run = []
+                        _flow_scene_lists.append(_run_scenes)
+                        run, _run_scenes = [], []
                 for sc in scenes_all:
                     panels = panels_by_scene[sc.scene_id]
+                    if panels and run and budget_seam(_prev_contrib, sc, _stories_by_id):
+                        # A BUDGET NEEDS ITS OWN PAGES: seam at its edges,
+                        # even in continuous flow (same rule as the print)
+                        flush()
                     if panels:
                         # (key, AR float, size, aspect NAME, locked, feel) —
                         # flow_run reads [3:]; the feel steers the exact-fill flow
@@ -1410,6 +1480,8 @@ def view_issue(state: APPState):
                                  getattr(p, 'size', None) or '1x',
                                  p.aspect.value, bool(getattr(p, 'shape_locked', False)), feel)
                                 for p in panels]
+                        _run_scenes.append(sc)
+                        _prev_contrib = sc
                         if _by_scene:
                             flush()   # each scene flows into its OWN pages
                     else:
@@ -1458,9 +1530,15 @@ def view_issue(state: APPState):
                 first_tiles = {ps[0].panel_id: sc for sc in scenes_all
                                for ps in [panels_by_scene[sc.scene_id]] if ps}
                 folio = 0
-                from helpers.stitcher import alive_pins, flow_with_pins
+                from helpers.stitcher import alive_pins, parts_with_budget
                 pins = alive_pins(storage, series_id, issue_id)
                 pins_emitted = set()
+                # THE PAGE BUDGETS, same law as the print: a budgeted scene
+                # owns its run; a budgeted story's remainder goes to its one
+                # free run (notes surface via the stitch's advisory banner)
+                _budgets, _bnote = assign_run_budgets(storage, series_id,
+                                                      issue_id, _flow_scene_lists)
+                _flow_i = -1
 
                 def release_pin(pm):
                     from helpers.stitcher import unpin_page
@@ -1496,7 +1574,12 @@ def view_issue(state: APPState):
                     if kind == 'flow':
                         # PINNED PAGES hold their exact cells; the rest of
                         # the run flows around them — screen and print agree
-                        for pkind, part in flow_with_pins(seg, pins, pins_emitted):
+                        _flow_i += 1
+                        _budget = (_budgets[_flow_i]
+                                   if _flow_i < len(_budgets) else None)
+                        parts, _budget, _pin_note = parts_with_budget(
+                            seg, pins, pins_emitted, _budget)
+                        for pkind, part in parts:
                             if pkind == 'pinned':
                                 flow_sheet([((c.scene_id, c.panel_id), c.x, c.y, c.w, c.h)
                                             for c in part.cells],
@@ -1505,7 +1588,7 @@ def view_issue(state: APPState):
                                 continue
                             # THE ONE FLOW: exact-fill (band fallback) — the same
                             # helper the print binder uses, so screen and book agree
-                            run_pages, _note = flow_run(part)
+                            run_pages, _note = flow_run(part, pages=_budget)
                             for cells, grid_h in run_pages:
                                 flow_sheet(cells, grid_h)
                     elif kind == 'slips':

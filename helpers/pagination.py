@@ -29,6 +29,9 @@ TILE_SHAPES = frozenset(PIECE_PANEL.values())
 # gentle nudge toward comfortable page sizes; flexing always dominates it
 _TARGET_PAGE = 6
 _SIZE_NUDGE = 0.02
+# a whisper of cost for resizing an unlocked panel (aspect flex = 1.0): the
+# solver owns sizes, this only keeps an unpressured flow deterministic
+_SIZE_FLEX = 0.05
 
 
 class LayoutImpossible(Exception):
@@ -73,7 +76,9 @@ _NEUTRAL_FEEL = {k: 0.0 for k in FEEL_KEYS}
 # weights are calibrated so a maxed knob can OVERCOME flex (change unlocked
 # panels' beat-shapes), while a mid setting is a gentle nudge — see
 # tests/test_layout_feel.py
-_W_VERT = 0.7       # verticality reward per portrait-over-landscape piece
+_W_VERT = 1.2       # verticality reward per portrait-over-landscape piece —
+                    # above one aspect-flex, so a FULL-tilt knob can turn a
+                    # beat shape (a half-turned knob still defers to the beat)
 _W_IRREG = 3.0      # irregularity reward per unit of size-variance (coeff. of variation)
 _W_VARIETY = 8.0    # penalty for a page that repeats the previous page's shape multiset
                     # (high, because breaking a repeat of uniform panels means
@@ -135,20 +140,29 @@ def _best_page(shapes: tuple, locks: tuple, feel: dict | None = None,
     best = None
     for pieces, piece_shapes in _tilings_by_count().get(len(shapes), ()):
         flex = 0
+        size_drift = 0
         ok = True
         for k in range(len(shapes)):
-            same = piece_shapes[k] == shapes[k]
             if locks[k]:
-                if not same:
+                # a LOCK binds the whole shape — aspect AND size
+                if piece_shapes[k] != shapes[k]:
                     ok = False
                     break
-            elif not same:
+            elif piece_shapes[k][0] != shapes[k][0]:
+                # an unlocked panel prefers its beat's ASPECT; a changed
+                # aspect is real flex
                 flex += 1
+            elif piece_shapes[k][1] != shapes[k][1]:
+                # …but its SIZE belongs to the solver (size is lock
+                # vocabulary, not a steering lever — the page budget steers
+                # space now).  A whisper of cost keeps an unpressured flow
+                # calm; under a budget it never stands in the way.
+                size_drift += 1
         if not ok:
             continue
         # the knobs: verticality and irregularity REWARD (negative cost); a knob
         # turned negative flips the reward into a penalty (wide / grid)
-        score = (flex
+        score = (flex + _SIZE_FLEX * size_drift
                  - feel["verticality"] * _verticality(piece_shapes) * _W_VERT
                  - feel["irregularity"] * _irregularity(pieces) * _W_IRREG)
         if avoid_sig is not None and feel["variety"] > 0 and _sig(pieces) == avoid_sig:
@@ -158,9 +172,13 @@ def _best_page(shapes: tuple, locks: tuple, feel: dict | None = None,
     return best
 
 
-def paginate(panels: list[dict]) -> list[dict]:
+def paginate(panels: list[dict], pages: int | None = None) -> list[dict]:
     """Flow `panels` (reading order; each {aspect, size, locked}) into exact-fill
     pages.  Returns [{'indices': [i...], 'pieces': [(x,y,w,h)...], 'flex': n}].
+
+    With `pages` set, the flow must land in EXACTLY that many pages — the
+    author's page budget ('this scene gets 3 pages') — and the density
+    nudge stands down: the budget IS the density.
 
     Raises LayoutImpossible when no legal flow exists."""
     n = len(panels)
@@ -184,6 +202,10 @@ def paginate(panels: list[dict]) -> list[dict]:
         raise LayoutImpossible(
             f"{n} panel{'s' if n != 1 else ''} can't fill an exact page (a tiled page "
             f"needs {lo}–{hi}); hand-lay this page or add panels.")
+
+    if pages is not None:
+        spans = _budget_spans(panels, shapes, locks, n, lo, hi, int(pages))
+        return _walk_spans(panels, shapes, locks, spans)
 
     # DP from the back: dp[i] = (cost, j) — the cheapest flow of panels[i:].  The
     # per-page cost is the tiling score (flex minus verticality/irregularity
@@ -235,7 +257,67 @@ def paginate(panels: list[dict]) -> list[dict]:
         _cost, j = dp[i]
         spans.append((i, j))
         i = j
+    return _walk_spans(panels, shapes, locks, spans)
 
+
+def _budget_spans(panels, shapes, locks, n, lo, hi, pages_wanted: int):
+    """The page breaks for a BUDGETED run: the cheapest flow of all n panels
+    into exactly `pages_wanted` exact-fill pages."""
+    if pages_wanted <= 0:
+        raise LayoutImpossible("a page budget must be at least 1 page")
+    if not (lo * pages_wanted <= n <= hi * pages_wanted):
+        span = (f"exactly {lo * pages_wanted} panels" if lo == hi else
+                f"{lo * pages_wanted}–{hi * pages_wanted} panels")
+        raise LayoutImpossible(
+            f"{n} panel{'s' if n != 1 else ''} can't fill exactly {pages_wanted} "
+            f"page{'s' if pages_wanted != 1 else ''} — that many tiled pages hold "
+            f"{span}.  Change the budget, add or remove panels, or let it flow.")
+
+    page_cache: dict = {}
+
+    def page_score(i, j):
+        if (i, j) not in page_cache:
+            feel = _agg_feel(panels[i:j])
+            page = _best_page(tuple(shapes[i:j]), tuple(locks[i:j]), feel)
+            page_cache[(i, j)] = None if page is None else page[0]
+        return page_cache[(i, j)]
+
+    # dp[p][i] = (cost, j): cheapest flow of panels[i:] into exactly p pages.
+    # No density nudge here — the budget IS the density.
+    dp = [[None] * (n + 1) for _ in range(pages_wanted + 1)]
+    dp[0][n] = (0.0, None)
+    for p in range(1, pages_wanted + 1):
+        for i in range(n - 1, -1, -1):
+            best = None
+            for j in range(i + lo, min(n, i + hi) + 1):
+                nxt = dp[p - 1][j]
+                if nxt is None:
+                    continue
+                score = page_score(i, j)
+                if score is None:
+                    continue
+                cost = score + nxt[0]
+                if best is None or cost < best[0]:
+                    best = (cost, j)
+            dp[p][i] = best
+    if dp[pages_wanted][0] is None:
+        raise LayoutImpossible(
+            f"no exact-fill flow fits these {n} panels into exactly "
+            f"{pages_wanted} page{'s' if pages_wanted != 1 else ''} with the "
+            f"current locks — unlock a panel, change a locked shape, or change "
+            f"the budget.")
+    spans = []
+    i, p = 0, pages_wanted
+    while i < n:
+        _cost, j = dp[p][i]
+        spans.append((i, j))
+        i, p = j, p - 1
+    return spans
+
+
+def _walk_spans(panels, shapes, locks, spans):
+    """Choose each span's tiling forward, letting VARIETY steer a page away
+    from repeating the one before it."""
     pages = []
     prev_sig = None
     for (i, j) in spans:
@@ -243,8 +325,9 @@ def paginate(panels: list[dict]) -> list[dict]:
         _score, _flex0, pieces = _best_page(tuple(shapes[i:j]), tuple(locks[i:j]),
                                             feel, avoid_sig=prev_sig)
         page_shapes = [PIECE_PANEL[(w, h)] for (_x, _y, w, h) in pieces]
+        # size rides free on unlocked panels — only a changed ASPECT is flex
         flex = sum(1 for k, gi in enumerate(range(i, j))
-                   if not locks[gi] and page_shapes[k] != shapes[gi])
+                   if not locks[gi] and page_shapes[k][0] != shapes[gi][0])
         pages.append({"indices": list(range(i, j)), "pieces": list(pieces), "flex": flex})
         prev_sig = _sig(pieces)
     return pages

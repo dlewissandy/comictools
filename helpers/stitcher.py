@@ -282,23 +282,113 @@ def flow_with_pins(seg: list[tuple], pins: list[Page],
     return out
 
 
-def flow_run(part: list) -> tuple[list[tuple[list, float]], str | None]:
+def budget_seam(prev_scene, scene, stories: dict) -> bool:
+    """True when the flow must BREAK between these two scenes — a page
+    budget needs its own pages, so a budgeted scene (or a budgeted story's
+    edge) always opens on a fresh page and closes at a page turn."""
+    if prev_scene is None or scene is None:
+        return False
+
+    def sb(sc):
+        return getattr(sc, 'page_budget', None)
+    if sb(prev_scene) or sb(scene):
+        return True
+    if prev_scene.story_id != scene.story_id:
+        def stb(sid):
+            st = stories.get(sid) if sid else None
+            return getattr(st, 'page_budget', None) if st else None
+        if stb(prev_scene.story_id) or stb(scene.story_id):
+            return True
+    return False
+
+
+def assign_run_budgets(storage, series_id: str, issue_id: str,
+                       run_scenes: list[list]) -> tuple[list, str | None]:
+    """The page budget each run must land in: `run_scenes` holds, per run,
+    the SceneModels contributing panels (reading order).  A budgeted scene
+    owns its run (the seams built it so); a budgeted story's remaining
+    pages go to its one unbudgeted run — when its panels split into
+    several runs the budget stands down with an honest note."""
+    from schema import Story
+    stories = {st.story_id: st for st in storage.read_all_objects(
+        Story, {"series_id": series_id, "issue_id": issue_id})}
+    out: list = [None] * len(run_scenes)
+    note = None
+    for i, scs in enumerate(run_scenes):
+        if scs and len({sc.scene_id for sc in scs}) == 1 \
+                and getattr(scs[0], 'page_budget', None):
+            out[i] = int(scs[0].page_budget)
+    for sid, st in stories.items():
+        budget = getattr(st, 'page_budget', None)
+        if not budget:
+            continue
+        member = [i for i, scs in enumerate(run_scenes)
+                  if scs and all(sc.story_id == sid for sc in scs)]
+        spent = sum(out[i] for i in member if out[i] is not None)
+        free = [i for i in member if out[i] is None]
+        if not member:
+            continue
+        if not free:
+            if spent != int(budget):
+                note = (f"story '{st.name}' is budgeted at {budget} pages but its "
+                        f"scenes' own budgets total {spent} — the budgets disagree.")
+            continue
+        if len(free) > 1:
+            note = (f"story '{st.name}' has a page budget, but its panels split "
+                    f"into {len(free)} separate runs (a bare scene or an insert "
+                    f"breaks them) — the budget waits until the story flows whole.")
+            continue
+        remaining = int(budget) - spent
+        if remaining <= 0:
+            note = (f"story '{st.name}' is budgeted at {budget} pages but its "
+                    f"budgeted scenes already take {spent} — nothing is left for "
+                    f"the rest.")
+            continue
+        out[free[0]] = remaining
+    return out, note
+
+
+def parts_with_budget(seg: list, pins: list, emitted: set,
+                      pages: int | None) -> tuple[list, int | None, str | None]:
+    """flow_with_pins plus budget bookkeeping: pinned pages inside a
+    budgeted run count against its budget; a pin that SPLITS the run
+    stands the budget down (with the reason)."""
+    parts = flow_with_pins(seg, pins, emitted)
+    if pages is None:
+        return parts, None, None
+    flows = sum(1 for k, _ in parts if k == 'flow')
+    pinned = sum(1 for k, _ in parts if k == 'pinned')
+    if flows == 0:
+        return parts, None, None
+    if flows > 1:
+        return parts, None, ("a pinned page splits a budgeted run — release "
+                             "the pin to let the page budget hold.")
+    remaining = int(pages) - pinned
+    if remaining <= 0:
+        return parts, None, (f"pinned pages already fill the {pages}-page "
+                             f"budget — release a pin or raise the budget.")
+    return parts, remaining, None
+
+
+def flow_run(part: list, pages: int | None = None) -> tuple[list[tuple[list, float]], str | None]:
     """Flow ONE un-pinned run of panels into pages — the ONE way both the print
     binder and the reading view lay them out, so screen and book never drift.
 
     `part` items are (key, aspect-ratio float, size, aspect NAME, locked).
-    Returns (pages, note): pages is [(cells, grid_h)] with cells [(key, x, y, w, h)]
-    in 6x10 page units; note is the fallback reason (band flow) or None (exact-fill).
+    With `pages` set, the run must land in EXACTLY that many pages (the
+    author's page budget).  Returns (pages, note): pages is [(cells, grid_h)]
+    with cells [(key, x, y, w, h)] in 6x10 page units; note is the fallback
+    reason (band flow) or None (exact-fill).
 
     EXACT-FILL first — the beat-shapes drive it, locked panels keep their shape,
     the rest flex to gapless pages, and the solver picks the breaks.  When a run
-    can't tile (too few panels, a lock dead-end) it falls back to the band flow so
-    the book still binds; the note says why."""
+    can't tile (too few panels, a lock dead-end, an unfillable budget) it falls
+    back to the band flow so the book still binds; the note says why."""
     from helpers.pagination import LayoutImpossible, paginate as exact_paginate
     try:
         flow = exact_paginate([{"aspect": it[3], "size": it[2], "locked": it[4],
                                 "feel": (it[5] if len(it) > 5 else None)}
-                               for it in part])
+                               for it in part], pages=pages)
     except LayoutImpossible as ex:
         out = []
         band_pages = paginate(pack_bands(part))
@@ -333,14 +423,23 @@ def stitch_pages(storage, series_id: str, issue_id: str) -> list[Page]:
     what prints IS what the issue view shows.  Returns the new Page objects
     (not yet saved)."""
     from helpers.binder import _reading_order
-    from schema import Insert, Issue
+    from schema import Insert, Issue, Story
     anchors = {i.after_scene_number
                for i in storage.read_all_objects(Insert, {"series_id": series_id,
                                                           "issue_id": issue_id})}
     issue = storage.read_object(Issue, {"series_id": series_id, "issue_id": issue_id})
+    stories = {st.story_id: st for st in storage.read_all_objects(
+        Story, {"series_id": series_id, "issue_id": issue_id})}
     by_scene = bool(getattr(issue, 'layout_by_scene', False))
-    segments, run = [], []
+    segments, seg_scenes, run, run_scenes = [], [], [], []
+    prev_contrib = None                    # the last scene that added panels
     for scene, panels in _reading_order(storage, series_id, issue_id):
+        # A BUDGET NEEDS ITS OWN PAGES: seam before a budgeted scene (or at
+        # a budgeted story's edge) even in continuous flow
+        if panels and run and budget_seam(prev_contrib, scene, stories):
+            segments.append(run)
+            seg_scenes.append(run_scenes)
+            run, run_scenes = [], []
         if panels:
             # (key, aspect-ratio float [band flow], size, aspect NAME, locked,
             # feel [exact-fill flow]) — pack_bands reads [:3], the solver [3:]
@@ -349,22 +448,33 @@ def stitch_pages(storage, series_id: str, issue_id: str) -> list[Page]:
                      getattr(p, 'size', None) or '1x',
                      p.aspect.value, bool(getattr(p, 'shape_locked', False)), feel)
                     for p in panels]
+            run_scenes.append(scene)
+            prev_contrib = scene
         # LAYOUT BY SCENE: every scene is a page boundary.  Otherwise the run
         # only breaks at a bare scene or an insert anchor (continuous flow).
         if run and (by_scene or (not panels) or scene.scene_number in anchors):
             segments.append(run)
-            run = []
+            seg_scenes.append(run_scenes)
+            run, run_scenes = [], []
     if run:
         segments.append(run)
+        seg_scenes.append(run_scenes)
     if not segments:
         return []
 
     _LAYOUT_NOTES.pop((series_id, issue_id), None)   # a fresh stitch, a fresh note
 
+    budgets, budget_note = assign_run_budgets(storage, series_id, issue_id, seg_scenes)
+    if budget_note:
+        _LAYOUT_NOTES[(series_id, issue_id)] = budget_note
+
     pins = alive_pins(storage, series_id, issue_id)
     pages, n, emitted = [], 0, set()
-    for seg in segments:
-        for kind, part in flow_with_pins(seg, pins, emitted):
+    for seg, seg_budget in zip(segments, budgets):
+        parts, seg_budget, pin_note = parts_with_budget(seg, pins, emitted, seg_budget)
+        if pin_note:
+            _LAYOUT_NOTES[(series_id, issue_id)] = pin_note
+        for kind, part in parts:
             if kind == 'pinned':
                 # THE PINNED PAGE: its cells pass through verbatim — only
                 # the folio is the stitcher's to assign
@@ -376,7 +486,7 @@ def stitch_pages(storage, series_id: str, issue_id: str) -> list[Page]:
 
             # THE ONE FLOW: exact-fill when it tiles, band flow as fallback —
             # the SAME helper the reading view calls, so screen and book agree
-            run_pages, note = flow_run(part)
+            run_pages, note = flow_run(part, pages=seg_budget)
             if note:
                 _LAYOUT_NOTES[(series_id, issue_id)] = note
             for cells, _grid_h in run_pages:
