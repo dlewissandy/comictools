@@ -168,3 +168,16 @@ def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
     assert fresh.name == "gate banners"
     assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked
     assert (fresh.figure_images or {}).get('background/plate')
+
+
+def test_layout_button_rides_the_script_not_the_masthead():
+    """The little layout button lives on the script/story sheets (opening
+    the layout dialog); the masthead carries none, and the story/scene
+    toggle is retired — a scene or story that needs its own pages says so
+    with a PAGE BUDGET."""
+    src = open("gui/issue.py").read()
+    assert "Layout by scene" not in src, "the story/scene toggle is retired"
+    assert "icon='tune'" not in src, "no layout button on the title bar"
+    foot = src[src.index("def story_sheet"):src.index("def save_insert_description")]
+    assert "dashboard_customize" in foot and "open_layout_feel()" in foot, \
+        "every script sheet carries the layout button"

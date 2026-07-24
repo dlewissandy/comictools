@@ -769,6 +769,11 @@ def view_issue(state: APPState):
                 footer_btn('folder_open', f'{_rlabel()} — the manuscript on disk',
                            lambda _, o=(story if story is not None else issue):
                            _reveal(_rtarget(storage, o)))
+                # THE LAYOUT BUTTON rides the script — the same little
+                # control the flow pages wear, opening the layout dialog
+                footer_btn('dashboard_customize',
+                           'Layout — steer how the auto-flow lays the book',
+                           lambda _: open_layout_feel())
                 if story is not None:
                     # THE STORY'S PAGE BUDGET: its scenes' panels flow
                     # together into exactly this many panel pages
@@ -1281,22 +1286,12 @@ def view_issue(state: APPState):
         lf = fresh.layout_feel
         from gui.elements import studio_dialog
         with studio_dialog('Layout feel — the whole book', min_w=440) as dlg:
+            # (no by-scene toggle: the flow is continuous, and a scene or
+            # story that needs its own pages says so with a PAGE BUDGET)
             ui.label('Steers how the auto-flow lays out unlocked panels.  '
-                     'Locked panels always keep their shape.') \
+                     'Locked panels always keep their shape; a scene or story '
+                     'with a page budget owns its pages.') \
                 .classes('text-xs text-gray-500 q-mb-sm')
-
-            # LAYOUT BY SCENE ↔ CONTINUOUS: whether a scene may share a page with
-            # the next, or each scene flows into its own pages.
-            def _set_by_scene(e):
-                fi = storage.read_object(_Issue, {"series_id": series_id,
-                                                  "issue_id": issue_id}) or fresh
-                fi.layout_by_scene = bool(e.value)
-                storage.update_object(fi)
-            with ui.row().classes('w-full items-center q-mb-sm').style('gap: 8px;'):
-                ui.switch('Layout by scene', value=bool(getattr(fresh, 'layout_by_scene', False)),
-                          on_change=_set_by_scene).props('dense')
-                ui.label('— each scene flows into its own pages (off = continuous across scenes)') \
-                    .classes('text-xs text-gray-500')
 
             def knob(name, left, right):
                 with ui.row().classes('w-full items-center flex-nowrap').style('gap: 8px;'):
@@ -1370,9 +1365,6 @@ def view_issue(state: APPState):
                                 (faces | {k}) if detail != 'book'
                                 else (faces ^ {k})))
                 ui.space()
-                ui.button(icon='tune').props('flat round dense') \
-                    .tooltip('Layout feel — density, verticality, irregularity, variety') \
-                    .on('click', lambda _: open_layout_feel())
                 ui.button('Read', icon='menu_book').props('rounded') \
                     .tooltip('Read the issue front to back') \
                     .on('click', lambda _: ui.run_javascript(
