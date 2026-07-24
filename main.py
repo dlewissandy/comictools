@@ -780,7 +780,8 @@ def init_layout(logger):
         user_input = ui.textarea(placeholder=placeholder) \
             .props('rounded outlined autogrow input-class=mx-3 '
                    'input-style="max-height: 160px; overflow-y: auto"') \
-            .classes('w-full self-center').style('flex-grow: 1; width: 100vh;') \
+            .classes('w-full self-center conversation-drop') \
+            .style('flex-grow: 1; width: 100vh;') \
             .mark('conversation')
 
         send_button = ui.button('Send', icon='send').props('rounded unelevated').classes('q-ml-sm')

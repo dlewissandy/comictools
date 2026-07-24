@@ -109,6 +109,22 @@ def storage(tmp_data):
         Image.new("RGB", (1024, 1536), (40, 45, 80)).save(art)
         front.image = art
         s.update_object(front)
+    # …and at least one RENDERED PANEL, for the same reason (the binder and
+    # bench contracts assume one; the author may have torn every take up)
+    from io import BytesIO
+    from schema import SceneModel, Panel
+    scenes = s.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN},
+                                order_by="scene_number")
+    panels = [p for sc in scenes for p in s.read_all_objects(
+        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": sc.scene_id})]
+    if panels and not any(p.image and os.path.exists(p.image) for p in panels):
+        pnl = panels[0]
+        buf = BytesIO()
+        Image.new("RGB", (600, 400), (70, 50, 95)).save(buf, "JPEG")
+        buf.seek(0)
+        pnl.image = s.upload_image(obj=pnl, name="test-proof.jpg", data=buf,
+                                   mime_type="image/jpeg")
+        s.update_object(pnl)
     return s
 
 

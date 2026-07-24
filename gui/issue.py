@@ -288,20 +288,19 @@ def view_issue(state: APPState):
                     f"its neighbor — pencil its script in")
 
     def add_panel_from_image(scene_id, panel_id):
-        from gui.elements import studio_dialog, uploader_card
-        with studio_dialog('Add a panel from an image', min_w=380, max_w=520) as dlg:
-            ui.label("Drop a picture — it becomes a NEW panel right after this "
-                     "one.  The image lays on its light table as the background, "
-                     "the frame locks to the image's own shape, and the panel "
-                     "description is written from the picture.").classes('text-sm')
-
-            def on_upload(ev):
-                dlg.close()
-                panel_from_dropped_image(state, storage, series_id, issue_id,
-                                         scene_id, panel_id, ev, note=receipt)
-            uploader_card(state, on_upload=on_upload,
-                          label='Drop the panel art here')
-        dlg.open()
+        # THE CONVERSATION IS THE MODAL, for pictures too: no dialog — this
+        # arms a ONE-SHOT image intercept, and the next image dropped on the
+        # conversation box (or pasted anywhere) becomes the panel.  Walking
+        # to another room stands the intercept down.
+        def _handler(ev):
+            panel_from_dropped_image(state, storage, series_id, issue_id,
+                                     scene_id, panel_id, ev, note=receipt)
+        state._image_intercept = ('a new panel after this one', _handler)
+        ui.notify('Drop the panel art on the conversation box (or paste it '
+                  'anywhere) — it becomes a new panel right after this one; '
+                  'the frame locks to the image’s own shape and its '
+                  'description is written from the picture.',
+                  type='info', position='bottom', timeout=6000)
 
     def move_beat(scene_id, panel_id, d):
         sibs = sorted(storage.read_all_objects(Panel, primary_key={

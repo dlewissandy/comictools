@@ -816,19 +816,42 @@ async def test_style_rename_rides_the_conversation(user: User) -> None:
     assert storage.read_object(ComicStyle, {"style_id": st.style_id}).name == st.name
 
 
+
+def _rendered_tent_panel(storage):
+    """The bench tests need a RENDERED panel in the tent scene — the LIVE
+    fixture is the author's working data and they may tear takes up while
+    the suite runs, so the copy provisions its own precondition (the same
+    rule the conftest storage fixture applies to the front cover)."""
+    from PIL import Image as _Image
+    from schema import Panel
+    WL, CARN, SC = ("wonders-of-the-witchlight", "witchlight-carnival",
+                    "b3cc50eb-5a57-463c-ba10-927d941c9779")
+    ps = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
+                                          "scene_id": SC})
+    pnl = next((p for p in ps
+                if p.image and os.path.exists(os.path.join(_tmp, p.image))), None)
+    if pnl is None:
+        pnl = ps[0]
+        from io import BytesIO
+        buf = BytesIO()
+        _Image.new("RGB", (300, 200), (60, 45, 90)).save(buf, "JPEG")
+        buf.seek(0)
+        pnl.image = storage.upload_image(obj=pnl, name="test-proof.jpg",
+                                         data=buf, mime_type="image/jpeg")
+        storage.update_object(pnl)
+    return pnl
+
+
 @pytest.mark.module_under_test(main)
 @pytest.mark.asyncio
 async def test_the_healing_bench_speaks_comics(user: User) -> None:
     """The rebuilt bench: named acetate in the masthead, comics verbs on the
     rail, the honesty line, and a door out."""
     main.LocalStorage = _TmpStorage
-    from schema import Panel
     storage = _TmpStorage()
     WL, CARN, SC = ("wonders-of-the-witchlight", "witchlight-carnival",
                     "b3cc50eb-5a57-463c-ba10-927d941c9779")
-    pnl = next(p for p in storage.read_all_objects(
-        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": SC})
-        if p.image)
+    pnl = _rendered_tent_panel(storage)
     img = os.path.join(_tmp, pnl.image)
     assert os.path.exists(img)
     json.dump({"selection": [
@@ -864,13 +887,10 @@ async def test_the_choices_sheet_pins_the_original(user: User) -> None:
     the wastebasket — nothing paid-for burns."""
     import shutil, time as _time
     main.LocalStorage = _TmpStorage
-    from schema import Panel
     storage = _TmpStorage()
     WL, CARN, SC = ("wonders-of-the-witchlight", "witchlight-carnival",
                     "b3cc50eb-5a57-463c-ba10-927d941c9779")
-    pnl = next(p for p in storage.read_all_objects(
-        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": SC})
-        if p.image)
+    pnl = _rendered_tent_panel(storage)
     orig = os.path.join(_tmp, pnl.image)
     folder = os.path.dirname(orig)
     takes = []

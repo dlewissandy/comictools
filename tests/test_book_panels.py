@@ -116,3 +116,47 @@ def test_dropped_non_image_adds_nothing(storage):
                                              "scene_id": sc.scene_id})
     assert len(fresh) == len(ps), "nothing was added"
     assert notes and "doesn't read as an image" in notes[0]
+
+
+def test_image_intercept_routes_a_paste_or_drop_into_a_panel(storage, monkeypatch):
+    """THE CONVERSATION IS THE MODAL, for pictures too: with the one-shot
+    intercept armed (the tile's 'Add a panel from an image…'), the next
+    image handed to the studio — pasted anywhere or dropped on the
+    conversation box — becomes the panel, and the intercept disarms."""
+    import base64
+    import gui.issue as gi
+    import helpers.render_queue as rq
+    import helpers.generator as g
+    from gui.light_table import handle_clipboard_image
+
+    monkeypatch.setattr(rq, "enqueue_renders",
+                        lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
+    monkeypatch.setattr(g, "invoke_generate_api",
+                        lambda prompt, **kw: "Tall banners over the gate.")
+
+    sc, ps = _first_scene_with_panels(storage)
+    anchor = ps[0]
+    state = SimpleNamespace(is_dirty=False, storage=storage)
+    notes = []
+
+    def _handler(ev):
+        gi.panel_from_dropped_image(state, storage, WL, CARN, sc.scene_id,
+                                    anchor.panel_id, ev, note=notes.append)
+    state._image_intercept = ('a new panel after this one', _handler)
+
+    buf = BytesIO()
+    Image.new("RGB", (700, 1200), (20, 20, 60)).save(buf, "PNG")   # tall
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    handle_clipboard_image(state, {"data": data_url, "mime": "image/png",
+                                   "name": "gate-banners.png"})
+
+    assert state._image_intercept is None, "the intercept is ONE-shot"
+    fresh = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
+                                             "scene_id": sc.scene_id},
+                                     order_by="panel_number")
+    assert len(fresh) == len(ps) + 1
+    new = next(p for p in fresh if p.name == "gate banners")
+    assert new.panel_number == anchor.panel_number + 1
+    assert new.aspect == FrameLayout.PORTRAIT and new.shape_locked
+    assert new.description == "Tall banners over the gate."
+    assert (new.figure_images or {}).get('background/plate')

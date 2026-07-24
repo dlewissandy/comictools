@@ -637,12 +637,38 @@ if (!window._roughDragInit) {
         if (!f) continue;
         e.preventDefault();
         const r = new FileReader();
-        r.onload = () => emitEvent('clipboard_image', {data: r.result, mime: it.type});
+        r.onload = () => emitEvent('clipboard_image', {data: r.result, mime: it.type,
+                                                       name: f.name || ''});
         r.readAsDataURL(f);
         return;
       }
     }
   });
+
+  // THE CONVERSATION TAKES PICTURES TOO: an image dropped on the box lands
+  // like a paste — an armed one-shot intercept (add-panel-from-image) takes
+  // it first, else it files as a reference on the thing being worked on
+  document.addEventListener('dragover', (e) => {
+    const box = e.target.closest && e.target.closest('.conversation-drop');
+    if (box && e.dataTransfer) { e.preventDefault(); box.classList.add('drop-ready'); }
+  });
+  document.addEventListener('dragleave', (e) => {
+    const box = e.target.closest && e.target.closest('.conversation-drop');
+    if (box) box.classList.remove('drop-ready');
+  });
+  document.addEventListener('drop', (e) => {
+    const box = e.target.closest && e.target.closest('.conversation-drop');
+    if (!box) return;
+    box.classList.remove('drop-ready');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f || !(f.type||'').startsWith('image/')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = new FileReader();
+    r.onload = () => emitEvent('clipboard_image', {data: r.result, mime: f.type,
+                                                   name: f.name || ''});
+    r.readAsDataURL(f);
+  }, true);
 
   // ROBUST DROP-TO-CREATE: a create card (.create-drop-zone) reads its
   // dropped/browsed image with a FileReader and EMITS it — the proven path
@@ -1049,8 +1075,11 @@ def current_board(state):
 
 
 def handle_clipboard_image(state, args: dict):
-    """A pasted image: on a board, offer take / table-reference / plate; on
-    any other view, file it as a reference on the object being worked on."""
+    """An image handed to the studio (pasted anywhere, or dropped on the
+    conversation box).  An armed ONE-SHOT image intercept takes it first —
+    the conversation is the modal, for pictures too.  Otherwise: on a
+    board, offer take / table-reference / plate; on any other view, file it
+    as a reference on the object being worked on."""
     import base64
     from io import BytesIO
     from uuid import uuid4
@@ -1059,7 +1088,14 @@ def handle_clipboard_image(state, args: dict):
         return
     raw = base64.b64decode(data_url.split(',', 1)[1])
     mime = (args or {}).get('mime') or 'image/png'
-    name = f"pasted-{uuid4().hex[:6]}.png"
+    name = (args or {}).get('name') or f"pasted-{uuid4().hex[:6]}.png"
+    ic = getattr(state, '_image_intercept', None)
+    if ic is not None:
+        state._image_intercept = None
+        _what, handler = ic
+        from types import SimpleNamespace
+        handler(SimpleNamespace(name=name, content=BytesIO(raw), type=mime))
+        return
     board = current_board(state)
     if board is None:
         from types import SimpleNamespace
