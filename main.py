@@ -46,6 +46,28 @@ def init_logger():
     logger.remove()  # Remove the default logger
     logger.add(stderr, level="WARNING", backtrace=True, diagnose=True)
     logger.add("app.log", rotation="10 MB", level="DEBUG", backtrace=True, diagnose=True)
+
+
+def _build_stamp() -> str:
+    """The running build, for the header stamp: short git hash + commit
+    time.  A studio without git still gets a launch-time stamp."""
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%h · %ad", "--date=format:%H:%M"],
+            capture_output=True, text=True, timeout=3,
+            cwd=os.path.dirname(os.path.abspath(__file__)))
+        stamp = (out.stdout or "").strip()
+        if stamp:
+            return stamp
+    except Exception:
+        pass
+    from datetime import datetime
+    return datetime.now().strftime("started %H:%M")
+
+
+BUILD_STAMP = _build_stamp()
+logger.info(f"Comic Studio build {BUILD_STAMP}")
     
 
 # ---------------------------------------------------------
@@ -742,6 +764,12 @@ def init_layout(logger):
     with header:
         breadcrumbs = ui.button_group()
         ui.space()
+        # THE BUILD STAMP: which code is actually running — 'restart to get
+        # the fix' is checkable at a glance (stamp changes = new build)
+        ui.label(BUILD_STAMP).classes('text-xs opacity-50 self-center') \
+            .style('font-family: ui-monospace, monospace;') \
+            .tooltip('The running build — if a fix was committed after this '
+                     'stamp, restart the studio to get it')
         darkswitch = ui.switch('Dark mode')
 
 

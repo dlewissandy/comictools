@@ -170,17 +170,25 @@ def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
     assert (fresh.figure_images or {}).get('background/plate')
 
 
-def test_layout_button_rides_the_script_not_the_masthead():
-    """The little layout button lives on the script/story sheets (opening
-    the layout dialog); the masthead carries none, and the story/scene
-    toggle is retired — a scene or story that needs its own pages says so
-    with a PAGE BUDGET."""
+def test_layout_button_rides_the_cards_like_panels():
+    """The layout button on scene and story cards is the SAME control the
+    flow pages wear, in the SAME page-tools corner, opening the layout
+    dialog; the masthead carries none; the story/scene toggle is retired;
+    and the dialog's PAGES slider replaced the old size/density dial."""
     src = open("gui/issue.py").read()
     assert "Layout by scene" not in src, "the story/scene toggle is retired"
     assert "icon='tune'" not in src, "no layout button on the title bar"
-    foot = src[src.index("def story_sheet"):src.index("def save_insert_description")]
-    assert "dashboard_customize" in foot and "open_layout_feel()" in foot, \
-        "every script sheet carries the layout button"
+    i = src.index("def layout_page_tools")
+    helper = src[i:i + 800]
+    assert "page-tools" in helper and "dashboard_customize" in helper, \
+        "same button design, same corner as the flow pages"
+    scene = src[src.index("def scene_sheet"):src.index("def slip_sheet")]
+    assert "layout_page_tools('scene'" in scene, "scene cards carry it"
+    story = src[src.index("def story_sheet"):src.index("def save_insert_description")]
+    assert "layout_page_tools('story'" in story, "story cards carry it"
+    dlg = src[src.index("def open_layout_dialog_for"):src.index("def layout_page_tools")]
+    assert "psl = ui.slider(min=0, max=12" in dlg, "the pages slider"
+    assert "'density'" not in dlg, "…replaced the size dial outright"
 
 
 def test_gui_verbs_send_directly_never_click_the_button():

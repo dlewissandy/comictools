@@ -455,22 +455,6 @@ def view_issue(state: APPState):
                  f"its scenes flow together to fill exactly that many"
                  if pages else "flows freely again — no page budget"))
 
-    def _budget_items(current, apply):
-        """'let it flow' + 1..12, the current choice checked."""
-        ui.menu_item(('✓ ' if not current else '') + 'let it flow — no budget',
-                     on_click=lambda _: apply(None)).props('dense')
-        for k in range(1, 13):
-            ui.menu_item(('✓ ' if current == k else '') + f'{k} page{"s" if k != 1 else ""}',
-                         on_click=lambda _, k=k: apply(k)).props('dense')
-
-    def budget_menu_items(current, apply, what):
-        """The page-budget submenu: a budget needs its own pages, so the
-        flow seams around whatever carries one."""
-        with ui.menu_item(f"Pages for this {what}"
-                          + (f" — {current}" if current else "")).props('dense'):
-            with ui.menu().props('auto-close anchor="top end" self="top start"'):
-                _budget_items(current, apply)
-
     def scene_menu(sc):
         """Everything a scene needs, hanging off its caption box."""
         with ui.menu():
@@ -479,8 +463,6 @@ def view_issue(state: APPState):
                                                        anchor=f'scene-{s.scene_id}'))
             ui.menu_item('Move the scene earlier', on_click=lambda _, s=sc: move_scene(s, -1))
             ui.menu_item('Move the scene later', on_click=lambda _, s=sc: move_scene(s, 1))
-            budget_menu_items(getattr(sc, 'page_budget', None),
-                              lambda pages, s=sc: set_scene_budget(s, pages), 'scene')
             ui.menu_item('Add a panel to this scene',
                          on_click=lambda _, s=sc: post_user_message(
                              state, f"Add another panel to scene '{s.name}'."))
@@ -718,6 +700,8 @@ def view_issue(state: APPState):
         long_read = wc > 200
         with ui.element('div').classes('book-page book-page--script') as sh:
             ui.label(name.upper()).classes('page-cap')
+            if story is not None:
+                layout_page_tools('story', story)
             # THE BYLINE: each feature carries its own creative team.  The
             # issue's own script falls back to the issue-wide writer/artist.
             _w = (story.writer if story else None) or (issue.writer if not story else None)
@@ -769,26 +753,6 @@ def view_issue(state: APPState):
                 footer_btn('folder_open', f'{_rlabel()} — the manuscript on disk',
                            lambda _, o=(story if story is not None else issue):
                            _reveal(_rtarget(storage, o)))
-                # THE LAYOUT BUTTON rides the script — the same little
-                # control the flow pages wear, opening the layout dialog
-                footer_btn('dashboard_customize',
-                           'Layout — steer how the auto-flow lays the book',
-                           lambda _: open_layout_feel())
-                if story is not None:
-                    # THE STORY'S PAGE BUDGET: its scenes' panels flow
-                    # together into exactly this many panel pages
-                    _pb = getattr(story, 'page_budget', None)
-                    _chip = ui.chip((f'{_pb} page{"s" if _pb != 1 else ""}'
-                                     if _pb else 'pages: flow'),
-                                    icon='auto_stories') \
-                        .props('dense outline clickable size=sm')
-                    _chip.tooltip("The story's page budget — its scenes' panels "
-                                  "flow together into exactly this many panel "
-                                  "pages (manuscript slips and inserts ride extra)")
-                    with _chip:
-                        with ui.menu().props('auto-close'):
-                            _budget_items(_pb, lambda pages, s=story:
-                                          set_story_budget(s, pages))
                 if text and wc < 80:
                     ui.chip('develop it with me', icon='forum').props('dense outline clickable size=sm') \
                         .tooltip("It's thin — I'll interview you and we'll build it out") \
@@ -1123,6 +1087,7 @@ def view_issue(state: APPState):
             with cap:
                 scene_menu(sc)
             cap.on('click.stop', lambda _: None)
+            layout_page_tools('scene', sc)
             long_read = wc > 200
             with ui.element('div').classes('script-body' + (' script-clamp' if long_read else '')):
                 if text:
@@ -1278,20 +1243,38 @@ def view_issue(state: APPState):
                     card.on('click', lambda _, sw=sw: apply(sw))
         dlg.open()
 
-    def open_layout_feel():
-        # THE LAYOUT KNOBS: steer the auto-flow's feel for the whole book.  Each
-        # dial persists as you release it; 'Reflow' re-stitches with the new feel.
+    def open_layout_dialog_for(kind, obj):
+        """THE LAYOUT DIALOG, scoped to the card it opened from: the PAGES
+        slider (0 = let it flow) sets this scene's/story's page budget —
+        it replaced the old size dial, because pages ARE the size lever —
+        and the feel knobs steer the whole book's auto-flow."""
         from schema import Issue as _Issue
         fresh = storage.read_object(_Issue, {"series_id": series_id, "issue_id": issue_id}) or issue
         lf = fresh.layout_feel
         from gui.elements import studio_dialog
-        with studio_dialog('Layout feel — the whole book', min_w=440) as dlg:
-            # (no by-scene toggle: the flow is continuous, and a scene or
-            # story that needs its own pages says so with a PAGE BUDGET)
-            ui.label('Steers how the auto-flow lays out unlocked panels.  '
-                     'Locked panels always keep their shape; a scene or story '
-                     'with a page budget owns its pages.') \
+        with studio_dialog(f"Layout — {obj.name}", min_w=440) as dlg:
+            ui.label('Pages sets how many exact-fill pages this '
+                     f'{kind} must fill (0 lets it flow); the feel knobs '
+                     'steer the whole book.  Locked panels always keep '
+                     'their shape.') \
                 .classes('text-xs text-gray-500 q-mb-sm')
+
+            # THE PAGES SLIDER — where the size dial used to be
+            with ui.row().classes('w-full items-center flex-nowrap').style('gap: 8px;'):
+                ui.label('let it flow').classes('text-xs text-gray-500') \
+                    .style('width: 88px; text-align: right;')
+                psl = ui.slider(min=0, max=12, step=1,
+                                value=getattr(obj, 'page_budget', None) or 0) \
+                    .props('label-always snap markers').classes('col')
+
+                def _set_pages(e, kind=kind, obj=obj):
+                    pages = int(e.args) or None
+                    if kind == 'scene':
+                        set_scene_budget(obj, pages)
+                    else:
+                        set_story_budget(obj, pages)
+                psl.on('change', _set_pages)
+                ui.label('pages').classes('text-xs text-gray-500').style('width: 88px;')
 
             def knob(name, left, right):
                 with ui.row().classes('w-full items-center flex-nowrap').style('gap: 8px;'):
@@ -1308,7 +1291,6 @@ def view_issue(state: APPState):
                     sl.on('change', _set)
                     ui.label(right).classes('text-xs text-gray-500').style('width: 88px;')
 
-            knob('density', 'few big', 'many small')
             knob('verticality', 'wide', 'tall')
             knob('irregularity', 'grid', 'dynamic')
             knob('variety', 'calm', 'restless')
@@ -1318,6 +1300,15 @@ def view_issue(state: APPState):
                 ui.button('Reflow the book', icon='auto_awesome').props('unelevated no-caps') \
                     .on('click', lambda _: (dlg.close(), state.refresh_details()))
         dlg.open()
+
+    def layout_page_tools(kind, obj):
+        """The SAME little layout control the flow pages wear, in the SAME
+        corner — on a scene or story card it opens the layout dialog."""
+        with ui.row().classes('page-tools items-center'):
+            ui.button(icon='dashboard_customize') \
+                .props('flat round dense size=xs') \
+                .tooltip(f'Layout — pages and feel for this {kind}') \
+                .on('click.stop', lambda _, k=kind, o=obj: open_layout_dialog_for(k, o))
 
     with details:
         # ---- the masthead stays put over the table ------------------------
