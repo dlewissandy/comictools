@@ -1289,22 +1289,19 @@ def table_receipt(state, text: str, bench: str = 'the light table'):
         pass
 
 
-def save_layers_as_setting_background(state, board, scene, setting,
-                                      keys: list[str], label: str):
-    """THE TABLE FEEDS THE SETTING: composite the chosen layers exactly as
-    they lie on this board and save the sheet as a NAMED SHOT on the
-    scene's setting — reusable as the background wherever that setting
-    plays.  The establishing master is never touched, and nothing on the
-    table changes."""
+def save_layers_as_setting(state, board, scene, keys: list[str], label: str):
+    """THE TABLE MINTS A SETTING: composite the chosen layers exactly as
+    they lie on this board and the sheet becomes the MASTER of a NEW
+    standalone setting named after it — its own card on the assets wall,
+    its own page, pickable as any scene's setting.  Nothing on the table
+    changes, and no existing setting is touched.  The setting's written
+    description is read off the sheet on the drawing board."""
     import io
     import re
     from helpers.compositor import base_canvas, paste_acetates
     from helpers.masters import master_key
+    from schema import Setting
     storage = state.storage
-    if setting is None:
-        table_receipt(state, "⚠️ this scene has no setting yet — pick one on "
-                             "its manuscript page, then save the background")
-        return None
     fresh_board(storage, board)
     blk = board.figure_blocking or {}
     imgs = board.figure_images or {}
@@ -1324,38 +1321,82 @@ def save_layers_as_setting_background(state, board, scene, setting,
     paste_acetates(base, aspect, [(imgs[k], blk.get(k) or {})
                                   for k in chosen if k != 'background/plate'])
 
-    style_id = getattr(scene, 'style_id', None) or getattr(board, 'style_id', None)
+    style_id = (getattr(scene, 'style_id', None)
+                or getattr(board, 'style_id', None))
     if not style_id:
-        table_receipt(state, "⚠️ no style to file the background under — "
+        table_receipt(state, "⚠️ no style to file the master under — "
                              "set the scene's style first")
+        return None
+    if not getattr(board, 'series_id', None):
+        table_receipt(state, "⚠️ this board belongs to no series — a setting "
+                             "needs a series to live in")
         return None
     key = master_key(style_id, aspect)
 
-    fresh_setting = storage.read_object(type(setting), setting.primary_key) or setting
-    sid_base = re.sub(r'[^a-z0-9]+', '-', (label or 'table shot').lower()).strip('-') \
-        or 'table-shot'
-    shot_id, n = sid_base, 2
-    while any(s.shot_id == shot_id for s in (fresh_setting.shots or [])):
-        shot_id, n = f"{sid_base}-{n}", n + 1
+    label = (label or 'table background').strip() or 'table background'
+    sid_base = re.sub(r'[^a-z0-9]+', '-', label.lower()).strip('-') or 'table-background'
+    existing = {st.setting_id for st in storage.read_all_objects(
+        Setting, {"series_id": board.series_id})}
+    setting_id, n = sid_base, 2
+    while setting_id in existing:
+        setting_id, n = f"{sid_base}-{n}", n + 1
+    new_setting = Setting(
+        setting_id=setting_id, series_id=board.series_id, name=label,
+        description=("Saved from the light table of "
+                     f"'{getattr(board, 'name', None) or 'the board'}'."),
+        interior=True)
+    storage.create_object(new_setting, overwrite=True)
+
     buf = io.BytesIO()
     (base if plate is None else base.convert('RGB')).save(buf, 'PNG')
     buf.seek(0)
-    locator = storage.upload_image(obj=fresh_setting,
-                                   name=f"shot-{shot_id}-{key.replace('/', '-')}.png",
+    locator = storage.upload_image(obj=new_setting,
+                                   name=f"master-{key.replace('/', '-')}.png",
                                    data=buf, mime_type='image/png')
-    from schema.setting import SettingShot
-    fresh_setting.shots = [*(fresh_setting.shots or []), SettingShot(
-        shot_id=shot_id, name=label,
-        description=("Saved from the light table of "
-                     f"'{getattr(board, 'name', None) or 'the board'}'."),
-        images={key: locator})]
-    storage.update_object(fresh_setting)
+    new_setting.images = {key: locator}
+    storage.update_object(new_setting)
     state.is_dirty = True
-    table_receipt(state, f"🖼 saved **{label}** as a background of "
-                         f"{fresh_setting.name} — a named shot any scene at "
-                         f"that setting can pick")
+    table_receipt(state, f"🖼 **{label}** is a NEW SETTING — this sheet is "
+                         f"its master, it hangs in the series assets, and "
+                         f"any scene can pick it")
     state.refresh_details()
-    return shot_id
+
+    # THE WORDS FROM THE SHEET, off the event loop: a real visual
+    # description (and interior/exterior) so the setting re-inks true
+    pk = dict(new_setting.primary_key)
+
+    def job():
+        from pydantic import BaseModel as _BM
+        from helpers.generator import invoke_generate_api
+
+        class SettingWords(_BM):
+            description: str
+            interior: bool
+        return invoke_generate_api(
+            "Describe THE PLACE in this image as a reusable comic setting: "
+            "architecture, layout, lighting, mood, era, palette — detailed "
+            "enough that different artists draw the same place.  1-2 "
+            "paragraphs.  Also judge whether it is an INTERIOR (indoors) "
+            "or exterior.", image=locator, text_format=SettingWords)
+
+    def after(words):
+        if words is None:
+            return
+        st2 = storage.read_object(Setting, pk)
+        if st2 is None:
+            return
+        desc = (getattr(words, 'description', '') or '').strip()
+        if desc and st2.description.startswith('Saved from the light table'):
+            st2.description = desc      # the author got there first? theirs wins
+            st2.interior = bool(getattr(words, 'interior', True))
+            storage.update_object(st2)
+            state.is_dirty = True
+            table_receipt(state, f"✍️ wrote **{st2.name}**'s description "
+                                 f"from its master")
+    from helpers.render_queue import enqueue_renders
+    enqueue_renders(state, [(f"describing the {label} setting", job, after)],
+                    role='the Editor')
+    return setting_id
 
 
 def pose_pending_key(board, character_id: str, variant_id: str) -> str:
@@ -2933,15 +2974,14 @@ def light_table(state: APPState, panel, scene, setting,
                     .on('click', lambda _, f=f: flip(f))
 
             def save_bg_btn(keys, label):
-                # SAVE AS A SETTING BACKGROUND: the chosen layer(s), exactly
-                # as they lie, become a named shot on the scene's setting
+                # SAVE AS A NEW SETTING: the chosen layer(s), exactly as
+                # they lie, become the master of a standalone setting
                 ui.button(icon='wallpaper').props('flat round dense size=xs') \
                     .classes('row-tool') \
-                    .tooltip('Save as a background of the setting — a named '
-                             'shot any scene there can pick') \
+                    .tooltip('Save as a NEW SETTING — this sheet becomes its '
+                             'master, and any scene can pick it') \
                     .on('click', lambda _, k=list(keys), l=label:
-                        save_layers_as_setting_background(state, panel, scene,
-                                                          setting, k, l))
+                        save_layers_as_setting(state, panel, scene, k, l))
 
             def figure_row(f, indent=False):
                 def cutout_btn(key, path, nm):

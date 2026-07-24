@@ -184,13 +184,22 @@ def test_fresh_board_pulls_live_blocking(storage):
     assert again.figure_blocking["mr.-witch/base"]["x"] == 12.3
 
 
-def test_save_layers_as_setting_background(storage, tmp_path):
-    """THE TABLE FEEDS THE SETTING: chosen layers composite as they lie and
-    land as a NAMED SHOT on the scene's setting — master untouched, table
-    untouched, id deduped, honest refusal when there's no setting."""
+def test_save_layers_as_setting(storage, tmp_path, monkeypatch):
+    """THE TABLE MINTS A SETTING: chosen layers composite as they lie and
+    become the MASTER of a NEW standalone setting — its own asset, no
+    'shot of somewhere else' filing, existing settings untouched, id
+    deduped, description written from the sheet on the drawing board."""
     from types import SimpleNamespace
     from schema import SceneModel, Panel, Setting
-    from gui.light_table import save_layers_as_setting_background
+    from gui.light_table import save_layers_as_setting
+    import helpers.render_queue as rq
+    import helpers.generator as g
+    monkeypatch.setattr(rq, "enqueue_renders",
+                        lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
+    monkeypatch.setattr(g, "invoke_generate_api",
+                        lambda prompt, **kw: SimpleNamespace(
+                            description="A lantern-lit corner of the midway.",
+                            interior=False))
     WL, CARN = "wonders-of-the-witchlight", "witchlight-carnival"
     scenes = storage.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN},
                                       order_by="scene_number")
@@ -198,9 +207,8 @@ def test_save_layers_as_setting_background(storage, tmp_path):
         Panel, {"series_id": WL, "issue_id": CARN, "scene_id": s.scene_id}))
     pnl = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
                                            "scene_id": sc.scene_id})[0]
-    setting = storage.read_all_objects(Setting, {"series_id": WL})[0]
-    n_shots = len(setting.shots or [])
-    master_before = dict(setting.images or {})
+    before = {st.setting_id: dict(st.images or {})
+              for st in storage.read_all_objects(Setting, {"series_id": WL})}
 
     plate = str(tmp_path / "plate.png")
     Image.new("RGB", (600, 400), (30, 60, 90)).save(plate)
@@ -218,26 +226,29 @@ def test_save_layers_as_setting_background(storage, tmp_path):
 
     st = SimpleNamespace(storage=storage, is_dirty=False,
                          refresh_details=lambda: None, thread=[])
-    shot_id = save_layers_as_setting_background(
-        st, pnl, sc, setting, ['background/plate', 'element/lantern'],
-        'Lantern Corner')
-    assert shot_id == 'lantern-corner'
-    fresh = storage.read_object(Setting, setting.primary_key)
-    assert len(fresh.shots or []) == n_shots + 1
-    shot = next(s for s in fresh.shots if s.shot_id == shot_id)
-    assert shot.name == 'Lantern Corner'
-    img = next(iter(shot.images.values()))
-    assert os.path.exists(img), "the composited sheet is on disk"
-    assert dict(fresh.images or {}) == master_before, "the master is untouched"
+    sid = save_layers_as_setting(st, pnl, sc,
+                                 ['background/plate', 'element/lantern'],
+                                 'Lantern Corner')
+    assert sid == 'lantern-corner'
+    minted = storage.read_object(Setting, {"series_id": WL, "setting_id": sid})
+    assert minted is not None and minted.name == 'Lantern Corner'
+    img = next(iter(minted.images.values()))
+    assert os.path.exists(img), "the composited sheet is its master"
+    assert minted.description == "A lantern-lit corner of the midway.", \
+        "the description was written from the sheet"
+    assert minted.interior is False
+    for st_old in storage.read_all_objects(Setting, {"series_id": WL}):
+        if st_old.setting_id != sid:
+            assert dict(st_old.images or {}) == before[st_old.setting_id], \
+                "no existing setting was touched"
     p2 = storage.read_object(Panel, pnl.primary_key)
     assert p2.figure_images.get('background/plate') == plate, "the table stands"
 
-    # same label again: the id dedupes, both shots survive
-    shot2 = save_layers_as_setting_background(
-        st, pnl, sc, setting, ['background/plate'], 'Lantern Corner')
-    assert shot2 == 'lantern-corner-2'
+    # same label again: the id dedupes, both settings survive
+    sid2 = save_layers_as_setting(st, pnl, sc, ['background/plate'],
+                                  'Lantern Corner')
+    assert sid2 == 'lantern-corner-2'
 
-    # no setting: an honest refusal, nothing created
-    out = save_layers_as_setting_background(st, pnl, sc, None,
-                                            ['background/plate'], 'X')
+    # nothing visible chosen: an honest refusal
+    out = save_layers_as_setting(st, pnl, sc, ['element/no-such'], 'X')
     assert out is None
