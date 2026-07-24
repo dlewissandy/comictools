@@ -2708,16 +2708,12 @@ must look; keep them strictly on-model."""
         ref_guidance = """The character reference sheets show exactly how each character
 must look; keep them strictly on-model."""
 
-    # THE ROUGH RULES THE SCENERY: the scene's mood colors light and
-    # atmosphere only — a mood written for another backdrop ('carnival
-    # glow; teal lanterns') must never paint objects over the author's
-    # laid plate.  With a rough on the table, mood is subordinated.
-    _mood_line = ""
-    if scene.mood:
-        _mood_line = (f"Mood (LIGHT AND ATMOSPHERE ONLY — the rough rules the "
-                      f"scenery; never add structures, lights, or objects the "
-                      f"rough does not show): {scene.mood}"
-                      if roughed else f"Mood: {scene.mood}")
+    # THE ROUGH IS THE MOOD: a roughed panel's tone lives in the plate and
+    # acetates the author arranged — the scene's mood line does NOT ride,
+    # because image models paint the NOUNS a mood names ('teal witchlight
+    # lanterns') no matter how sternly the sentence forbids adding objects.
+    # Words steer only where no table exists (the from-brief render).
+    _mood_line = f"Mood: {scene.mood}" if (scene.mood and not roughed) else ""
 
     prompt = f"""Render a single comic book panel.  Aspect/orientation: {_render_aspect.value}.
 {f"Setting: {setting_line}" if setting_line else ""}

@@ -260,9 +260,10 @@ def test_render_honors_the_laid_plate_over_the_setting(storage, mock_imaging, tm
 
 def test_mood_is_subordinated_to_the_rough(storage, mock_imaging, tmp_path):
     """A scene mood written for another backdrop ('carnival glow; teal
-    lanterns') must never paint scenery over the author's laid plate — with
-    a rough on the table the prompt binds mood to LIGHT AND ATMOSPHERE
-    ONLY.  (The Brassic's-Demise-grew-carnival-tents bug.)"""
+    lanterns') must never paint scenery over the author's laid plate — a
+    roughed panel's prompt carries NO mood line at all, because image
+    models paint the nouns a mood names no matter how sternly the sentence
+    forbids it.  (The Brassic's-Demise-grew-carnival-lanterns bug, twice.)"""
     from types import SimpleNamespace
     from schema import SceneModel
     from agentic.tools.imaging import render_panel_impl
@@ -283,6 +284,6 @@ def test_mood_is_subordinated_to_the_rough(storage, mock_imaging, tmp_path):
                          refresh_details=lambda: None)
     render_panel_impl(st, WL, CARN, sc.scene_id, pnl.panel_id)
     _kind, prompt, _refs = mock_imaging[-1]
-    assert "LIGHT AND ATMOSPHERE ONLY" in prompt, \
-        "the rough rules the scenery; mood only colors it"
-    assert "carnival glow" in prompt, "the mood itself still rides"
+    assert "carnival glow" not in prompt and "lantern" not in prompt.lower(), \
+        "the mood's nouns never reach a roughed render"
+    assert "Mood:" not in prompt, "the rough IS the mood"
