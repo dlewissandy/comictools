@@ -8,12 +8,26 @@ def post_user_message(state: APPState, message: str):
     clicking the Send button: mid-turn that button is DISABLED and the DOM
     swallows the click, so the drop/chip's message would die silently in
     the input box.  send() itself queues mid-turn messages ('Queued — the
-    moment this reply lands'), which is exactly the behavior a verb needs."""
+    moment this reply lands'), which is exactly the behavior a verb needs.
+
+    NiceGUI runs SYNC handlers in a worker thread — asyncio.create_task
+    there raises 'no running event loop' and the verb dies invisibly (the
+    hung 'edit the description' bug).  The send is scheduled onto the app
+    loop thread-safely, from wherever the verb was spoken."""
     import asyncio
     logger.debug(f"post_user_message: {message[:120]}")
     state.user_input.value = message
     from messaging import send
-    asyncio.create_task(send(state))
+    try:
+        asyncio.get_running_loop().create_task(send(state))
+    except RuntimeError:
+        from nicegui import core
+        loop = getattr(core, 'loop', None)
+        if loop is None:
+            logger.error("post_user_message: no event loop — the message "
+                         "stays in the input box; press Send")
+            return
+        asyncio.run_coroutine_threadsafe(send(state), loop)
     
 def new_item_messager(state: APPState, caption: str, message: str, caption_size: int = 2):
     from gui.elements import caption_action, CrudButtonKind

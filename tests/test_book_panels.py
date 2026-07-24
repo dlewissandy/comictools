@@ -251,4 +251,38 @@ def test_render_honors_the_laid_plate_over_the_setting(storage, mock_imaging, tm
     storage.update_object(pnl)
     render_panel_impl(st, WL, CARN, sc.scene_id, pnl.panel_id)
     _kind, _prompt, refs = calls[-1]
-    assert master in refs and plate not in refs
+    fresh_setting = storage.read_object(Setting, {"series_id": WL,
+                                                  "setting_id": sc.setting_id})
+    setting_art = set((fresh_setting.images or {}).values()) | {master}
+    assert plate not in refs, "the lifted plate stays lifted"
+    assert setting_art & set(refs), "the setting's master serves again"
+
+
+def test_mood_is_subordinated_to_the_rough(storage, mock_imaging, tmp_path):
+    """A scene mood written for another backdrop ('carnival glow; teal
+    lanterns') must never paint scenery over the author's laid plate — with
+    a rough on the table the prompt binds mood to LIGHT AND ATMOSPHERE
+    ONLY.  (The Brassic's-Demise-grew-carnival-tents bug.)"""
+    from types import SimpleNamespace
+    from schema import SceneModel
+    from agentic.tools.imaging import render_panel_impl
+    scenes = storage.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN},
+                                      order_by="scene_number")
+    sc = next(s for s in scenes if storage.read_all_objects(
+        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": s.scene_id}))
+    sc.mood = "Twilight hush broken by carnival glow; teal witchlight lanterns."
+    storage.update_object(sc)
+    pnl = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
+                                           "scene_id": sc.scene_id})[0]
+    plate = str(tmp_path / "swamp-plate.png")
+    Image.new("RGB", (600, 400), (40, 60, 30)).save(plate)
+    pnl.figure_images = {**(pnl.figure_images or {}), 'background/plate': plate}
+    storage.update_object(pnl)
+
+    st = SimpleNamespace(storage=storage, is_dirty=False, selection=[],
+                         refresh_details=lambda: None)
+    render_panel_impl(st, WL, CARN, sc.scene_id, pnl.panel_id)
+    _kind, prompt, _refs = mock_imaging[-1]
+    assert "LIGHT AND ATMOSPHERE ONLY" in prompt, \
+        "the rough rules the scenery; mood only colors it"
+    assert "carnival glow" in prompt, "the mood itself still rides"

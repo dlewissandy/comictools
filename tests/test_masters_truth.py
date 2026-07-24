@@ -48,8 +48,11 @@ def test_master_keys_never_clobber_across_orientations():
 def test_a_redescribed_set_confesses_stale_masters(storage):
     from agentic.tools.updater import update_setting_description
     setting = storage.read_all_objects(Setting, {"series_id": WL})[0]
+    # self-contained: the live fixture's first setting may carry its own
+    # masters and stale ledger — the test owns both
     setting.images = {"vintage-four-color": "data/nowhere.jpg",
                       "van-gogh/portrait": "data/nowhere2.jpg"}
+    setting.images_stale = []
     storage.update_object(data=setting)
     out = str(_invoke(update_setting_description, _Stub(storage), series_id=WL,
                       setting_id=setting.setting_id,

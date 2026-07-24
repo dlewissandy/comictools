@@ -2708,9 +2708,20 @@ must look; keep them strictly on-model."""
         ref_guidance = """The character reference sheets show exactly how each character
 must look; keep them strictly on-model."""
 
+    # THE ROUGH RULES THE SCENERY: the scene's mood colors light and
+    # atmosphere only — a mood written for another backdrop ('carnival
+    # glow; teal lanterns') must never paint objects over the author's
+    # laid plate.  With a rough on the table, mood is subordinated.
+    _mood_line = ""
+    if scene.mood:
+        _mood_line = (f"Mood (LIGHT AND ATMOSPHERE ONLY — the rough rules the "
+                      f"scenery; never add structures, lights, or objects the "
+                      f"rough does not show): {scene.mood}"
+                      if roughed else f"Mood: {scene.mood}")
+
     prompt = f"""Render a single comic book panel.  Aspect/orientation: {_render_aspect.value}.
 {f"Setting: {setting_line}" if setting_line else ""}
-{f"Mood: {scene.mood}" if scene.mood else ""}
+{_mood_line}
 
 {ref_guidance}
 

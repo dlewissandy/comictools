@@ -1142,3 +1142,39 @@ async def test_saved_backgrounds_hang_on_the_assets_wall(user: User) -> None:
               open(gui_state.STATE_FILEPATH, "w"))
     await user.open(_url_for(sel))
     await user.should_see(f"TENT AT DUSK · {setting.name.upper()}")
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_gui_verbs_send_from_worker_threads_too(user: User, monkeypatch) -> None:
+    """NiceGUI runs SYNC handlers in a worker thread — a GUI verb spoken
+    there must still reach send() (asyncio.create_task alone raises 'no
+    running event loop' and the verb dies invisibly: the hung
+    'edit the description' bug)."""
+    main.LocalStorage = _TmpStorage
+    sent = []
+
+    async def _fake_send(state):
+        sent.append(state.user_input.value)
+    import messaging as _messaging
+    monkeypatch.setattr(_messaging, "send", _fake_send)
+
+    json.dump({"selection": [{"name": "Series", "id": None, "kind": "all-series"}],
+               "messages": [], "dark_mode": False}, open(gui_state.STATE_FILEPATH, "w"))
+    await user.open("/")
+    await user.should_see(marker="conversation")
+    box = next(iter(user.find(marker="conversation").elements))
+    from types import SimpleNamespace
+    st = SimpleNamespace(user_input=box)
+
+    from gui.messaging import post_user_message
+    loop = asyncio.get_running_loop()
+    # exactly how NiceGUI calls a sync button handler: in the executor
+    await loop.run_in_executor(None, lambda: post_user_message(
+        st, "I would like to edit the Description"))
+    for _ in range(50):
+        if sent:
+            break
+        await asyncio.sleep(0.1)
+    assert sent == ["I would like to edit the Description"], \
+        "the verb reached send() from the worker thread"
