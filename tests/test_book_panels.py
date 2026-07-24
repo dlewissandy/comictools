@@ -207,3 +207,48 @@ def test_gui_verbs_send_directly_never_click_the_button():
     import gui.messaging as gm
     body = inspect.getsource(gm.post_user_message)
     assert "send(state)" in body and "create_task" in body
+
+
+def test_render_honors_the_laid_plate_over_the_setting(storage, mock_imaging, tmp_path):
+    """THE TABLE'S PLATE RULES: a background the author laid on the light
+    table IS the render's background reference — the scene's setting
+    master never rides along to override it.  Lift the plate (eye off)
+    and the setting master serves again."""
+    from types import SimpleNamespace
+    from schema import SceneModel, Setting
+    from agentic.tools.imaging import render_panel_impl
+    scenes = storage.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN},
+                                      order_by="scene_number")
+    sc = next(s for s in scenes if s.setting_id and storage.read_all_objects(
+        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": s.scene_id}))
+    pnl = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
+                                           "scene_id": sc.scene_id})[0]
+    setting = storage.read_object(Setting, {"series_id": WL, "setting_id": sc.setting_id})
+    # the setting HAS a master in this style, so exclusion is provable
+    from helpers.masters import master_key
+    mkey = master_key(sc.style_id, pnl.aspect)
+    master = str(tmp_path / "master.png")
+    Image.new("RGB", (600, 400), (10, 80, 10)).save(master)
+    setting.images = {**(setting.images or {}), mkey: master}
+    storage.update_object(setting)
+
+    plate = str(tmp_path / "laid-plate.png")
+    Image.new("RGB", (600, 400), (80, 10, 10)).save(plate)
+    pnl.figure_images = {**(pnl.figure_images or {}), 'background/plate': plate}
+    storage.update_object(pnl)
+
+    st = SimpleNamespace(storage=storage, is_dirty=False, selection=[],
+                         refresh_details=lambda: None)
+    calls = mock_imaging
+    render_panel_impl(st, WL, CARN, sc.scene_id, pnl.panel_id)
+    _kind, _prompt, refs = calls[-1]
+    assert plate in refs, "the laid plate rides as the background reference"
+    assert master not in refs, "the setting master stands down"
+
+    # eye OFF: the plate is lifted — the setting master serves again
+    pnl = storage.read_object(Panel, pnl.primary_key)
+    pnl.figure_blocking = {**(pnl.figure_blocking or {}), 'background': {'on': 0}}
+    storage.update_object(pnl)
+    render_panel_impl(st, WL, CARN, sc.scene_id, pnl.panel_id)
+    _kind, _prompt, refs = calls[-1]
+    assert master in refs and plate not in refs

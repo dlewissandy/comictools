@@ -182,3 +182,62 @@ def test_fresh_board_pulls_live_blocking(storage):
     storage.update_object(page_copy)
     again = storage.read_object(Panel, pk)
     assert again.figure_blocking["mr.-witch/base"]["x"] == 12.3
+
+
+def test_save_layers_as_setting_background(storage, tmp_path):
+    """THE TABLE FEEDS THE SETTING: chosen layers composite as they lie and
+    land as a NAMED SHOT on the scene's setting — master untouched, table
+    untouched, id deduped, honest refusal when there's no setting."""
+    from types import SimpleNamespace
+    from schema import SceneModel, Panel, Setting
+    from gui.light_table import save_layers_as_setting_background
+    WL, CARN = "wonders-of-the-witchlight", "witchlight-carnival"
+    scenes = storage.read_all_objects(SceneModel, {"series_id": WL, "issue_id": CARN},
+                                      order_by="scene_number")
+    sc = next(s for s in scenes if storage.read_all_objects(
+        Panel, {"series_id": WL, "issue_id": CARN, "scene_id": s.scene_id}))
+    pnl = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
+                                           "scene_id": sc.scene_id})[0]
+    setting = storage.read_all_objects(Setting, {"series_id": WL})[0]
+    n_shots = len(setting.shots or [])
+    master_before = dict(setting.images or {})
+
+    plate = str(tmp_path / "plate.png")
+    Image.new("RGB", (600, 400), (30, 60, 90)).save(plate)
+    acetate = str(tmp_path / "lantern.png")
+    a = Image.new("RGBA", (100, 200), (0, 0, 0, 0))
+    for x in range(40, 60):
+        for y in range(50, 150):
+            a.putpixel((x, y), (250, 200, 40, 255))
+    a.save(acetate)
+    pnl.figure_images = {**(pnl.figure_images or {}),
+                         'background/plate': plate, 'element/lantern': acetate}
+    pnl.figure_blocking = {**(pnl.figure_blocking or {}),
+                           'element/lantern': {'x': 50, 'y': 0, 'h': 60, 'z': 1}}
+    storage.update_object(pnl)
+
+    st = SimpleNamespace(storage=storage, is_dirty=False,
+                         refresh_details=lambda: None, thread=[])
+    shot_id = save_layers_as_setting_background(
+        st, pnl, sc, setting, ['background/plate', 'element/lantern'],
+        'Lantern Corner')
+    assert shot_id == 'lantern-corner'
+    fresh = storage.read_object(Setting, setting.primary_key)
+    assert len(fresh.shots or []) == n_shots + 1
+    shot = next(s for s in fresh.shots if s.shot_id == shot_id)
+    assert shot.name == 'Lantern Corner'
+    img = next(iter(shot.images.values()))
+    assert os.path.exists(img), "the composited sheet is on disk"
+    assert dict(fresh.images or {}) == master_before, "the master is untouched"
+    p2 = storage.read_object(Panel, pnl.primary_key)
+    assert p2.figure_images.get('background/plate') == plate, "the table stands"
+
+    # same label again: the id dedupes, both shots survive
+    shot2 = save_layers_as_setting_background(
+        st, pnl, sc, setting, ['background/plate'], 'Lantern Corner')
+    assert shot2 == 'lantern-corner-2'
+
+    # no setting: an honest refusal, nothing created
+    out = save_layers_as_setting_background(st, pnl, sc, None,
+                                            ['background/plate'], 'X')
+    assert out is None

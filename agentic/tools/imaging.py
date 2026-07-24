@@ -2517,25 +2517,34 @@ def _generate_panel_image_body(wrapper, series_id: str, issue_id: str, scene_id:
             except Exception as _bex:
                 logger.error(f"brief breakdown for render failed: {_bex}")
 
-    # 1) The setting's master background.  Roughed → the scene's setting (the
-    # plate the author works over).  From-brief → ONLY the setting the brief
-    # NAMES; a brief that describes no place gets no background at all.
+    # 1) The background.  THE TABLE'S PLATE RULES: a background the author
+    # LAID on this panel's light table (a dropped image, a split plate, a
+    # reworked take) IS this panel's background — the scene's setting
+    # master never overrides it.  Only a panel with no visible plate falls
+    # back to the scene's setting (roughed) or the setting the brief NAMES
+    # (from-brief); a brief that describes no place gets no background.
     setting: Setting | None = None
     background_first = False
-    _setting_id = (scene.setting_id if roughed
-                   else (brief_plan.get('setting_id') if brief_plan else None))
-    if _setting_id:
-        setting = storage.read_object(cls=Setting, primary_key={"series_id": series_id, "setting_id": _setting_id})
-        if setting is not None:
-            from helpers.masters import scene_background
-            # the scene's chosen SHOT (angle + time of day) wins over the master
-            background, _exact = scene_background(setting, scene.style_id, _render_aspect,
-                                                  getattr(scene, 'setting_shot_id', None))
-            if background and os.path.exists(background):
-                reference_images.append(background)
-                background_first = True
-            else:
-                missing.append(f"master background for '{setting.name}' in style '{scene.style_id}' (generate_setting_background)")
+    _plate = (panel.figure_images or {}).get('background/plate') if roughed else None
+    _plate_on = bool(((panel.figure_blocking or {}).get('background') or {}).get('on', 1))
+    if _plate and os.path.exists(_plate) and _plate_on:
+        reference_images.append(_plate)
+        background_first = True
+    else:
+        _setting_id = (scene.setting_id if roughed
+                       else (brief_plan.get('setting_id') if brief_plan else None))
+        if _setting_id:
+            setting = storage.read_object(cls=Setting, primary_key={"series_id": series_id, "setting_id": _setting_id})
+            if setting is not None:
+                from helpers.masters import scene_background
+                # the scene's chosen SHOT (angle + time of day) wins over the master
+                background, _exact = scene_background(setting, scene.style_id, _render_aspect,
+                                                      getattr(scene, 'setting_shot_id', None))
+                if background and os.path.exists(background):
+                    reference_images.append(background)
+                    background_first = True
+                else:
+                    missing.append(f"master background for '{setting.name}' in style '{scene.style_id}' (generate_setting_background)")
 
     # 2) The cast's styled reference sheets keep the characters on-model.
     # Roughed → the panel's own cast.  From-brief → ONLY the characters the

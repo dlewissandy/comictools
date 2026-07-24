@@ -1289,6 +1289,75 @@ def table_receipt(state, text: str, bench: str = 'the light table'):
         pass
 
 
+def save_layers_as_setting_background(state, board, scene, setting,
+                                      keys: list[str], label: str):
+    """THE TABLE FEEDS THE SETTING: composite the chosen layers exactly as
+    they lie on this board and save the sheet as a NAMED SHOT on the
+    scene's setting — reusable as the background wherever that setting
+    plays.  The establishing master is never touched, and nothing on the
+    table changes."""
+    import io
+    import re
+    from helpers.compositor import base_canvas, paste_acetates
+    from helpers.masters import master_key
+    storage = state.storage
+    if setting is None:
+        table_receipt(state, "⚠️ this scene has no setting yet — pick one on "
+                             "its manuscript page, then save the background")
+        return None
+    fresh_board(storage, board)
+    blk = board.figure_blocking or {}
+    imgs = board.figure_images or {}
+    aspect = getattr(board.aspect, 'value', board.aspect) or 'landscape'
+
+    def _on(key):
+        bkey = 'background' if key == 'background/plate' else key
+        return bool((blk.get(bkey) or {}).get('on', 1))
+    chosen = [k for k in keys
+              if imgs.get(k) and os.path.exists(imgs[k]) and _on(k)]
+    if not chosen:
+        table_receipt(state, "⚠️ nothing visible to save — the chosen "
+                             "layers are empty or hidden")
+        return None
+    plate = imgs.get('background/plate') if 'background/plate' in chosen else None
+    base = base_canvas(aspect, plate, transparent=plate is None)
+    paste_acetates(base, aspect, [(imgs[k], blk.get(k) or {})
+                                  for k in chosen if k != 'background/plate'])
+
+    style_id = getattr(scene, 'style_id', None) or getattr(board, 'style_id', None)
+    if not style_id:
+        table_receipt(state, "⚠️ no style to file the background under — "
+                             "set the scene's style first")
+        return None
+    key = master_key(style_id, aspect)
+
+    fresh_setting = storage.read_object(type(setting), setting.primary_key) or setting
+    sid_base = re.sub(r'[^a-z0-9]+', '-', (label or 'table shot').lower()).strip('-') \
+        or 'table-shot'
+    shot_id, n = sid_base, 2
+    while any(s.shot_id == shot_id for s in (fresh_setting.shots or [])):
+        shot_id, n = f"{sid_base}-{n}", n + 1
+    buf = io.BytesIO()
+    (base if plate is None else base.convert('RGB')).save(buf, 'PNG')
+    buf.seek(0)
+    locator = storage.upload_image(obj=fresh_setting,
+                                   name=f"shot-{shot_id}-{key.replace('/', '-')}.png",
+                                   data=buf, mime_type='image/png')
+    from schema.setting import SettingShot
+    fresh_setting.shots = [*(fresh_setting.shots or []), SettingShot(
+        shot_id=shot_id, name=label,
+        description=("Saved from the light table of "
+                     f"'{getattr(board, 'name', None) or 'the board'}'."),
+        images={key: locator})]
+    storage.update_object(fresh_setting)
+    state.is_dirty = True
+    table_receipt(state, f"🖼 saved **{label}** as a background of "
+                         f"{fresh_setting.name} — a named shot any scene at "
+                         f"that setting can pick")
+    state.refresh_details()
+    return shot_id
+
+
 def pose_pending_key(board, character_id: str, variant_id: str) -> str:
     return f"{board.id}/{character_id}/{variant_id}"
 
@@ -2863,6 +2932,17 @@ def light_table(state: APPState, panel, scene, setting,
                     .tooltip('Mirror left/right — the renderer often gets facing wrong') \
                     .on('click', lambda _, f=f: flip(f))
 
+            def save_bg_btn(keys, label):
+                # SAVE AS A SETTING BACKGROUND: the chosen layer(s), exactly
+                # as they lie, become a named shot on the scene's setting
+                ui.button(icon='wallpaper').props('flat round dense size=xs') \
+                    .classes('row-tool') \
+                    .tooltip('Save as a background of the setting — a named '
+                             'shot any scene there can pick') \
+                    .on('click', lambda _, k=list(keys), l=label:
+                        save_layers_as_setting_background(state, panel, scene,
+                                                          setting, k, l))
+
             def figure_row(f, indent=False):
                 def cutout_btn(key, path, nm):
                     # an acetate with an opaque backdrop can't composite —
@@ -3001,6 +3081,7 @@ def light_table(state: APPState, panel, scene, setting,
                             .classes('row-tool') \
                             .tooltip('Take this element to the healing bench') \
                             .on('click', lambda _, p=f["img"], n=f["name"]: heal_element(p, n))
+                        save_bg_btn([f["key"]], f["name"])
                         ui.button(icon='content_cut').props('flat round dense size=xs') \
                             .classes('row-tool') \
                             .tooltip('Split this element into ITS elements') \
@@ -3128,6 +3209,7 @@ def light_table(state: APPState, panel, scene, setting,
                             .classes('row-tool') \
                             .tooltip('Correct this acetate — fill in, fill out, replace details') \
                             .on('click', lambda _, p=f["img"], n=name_lbl: edit_acetate(p, n))
+                        save_bg_btn([f["key"]], name_lbl)
                     ui.space()
 
                     def uncast(ref=f["ref"]):
@@ -3304,6 +3386,7 @@ def light_table(state: APPState, panel, scene, setting,
                         .classes('row-tool') \
                         .tooltip('Ungroup (the layers stay)') \
                         .on('click', lambda _, g=gname: ungroup(g))
+                    save_bg_btn([m["key"] for m in members], gname)
                 for m in sorted(members, key=lambda g: -g["blocking"].get("z", 0)):
                     figure_row(m, indent=True)
             for r in references:
@@ -3351,7 +3434,8 @@ def light_table(state: APPState, panel, scene, setting,
                     bg_label = "Background — " + setting.name
                 else:
                     bg_label = ("Background — "
-                                + ((panel.name or '').strip() or 'the dropped art'))
+                                + ((getattr(panel, 'name', '') or '').strip()
+                                   or 'the dropped art'))
                 with ui.row().classes('light-layer w-full items-center flex-nowrap').style('gap: 6px;'):
                     eye(bg_layer)
                     # PIN TO THE LIGHTBOX — like any other layer: a pinned
@@ -3363,6 +3447,9 @@ def light_table(state: APPState, panel, scene, setting,
                     ui.label(bg_label).classes('text-sm') \
                         .style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
                     ui.space()
+                    save_bg_btn(['background/plate'],
+                                (getattr(panel, 'name', '') or '').strip()
+                                or 'the plate')
                     # DRESS THE SETTING — the setting's pose: new light, time of
                     # day, weather or camera angle.  Same dialog as posing.
                     ui.button(icon='videocam').props('flat round dense size=xs') \
