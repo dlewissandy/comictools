@@ -463,6 +463,10 @@ def view_issue(state: APPState):
                                                        anchor=f'scene-{s.scene_id}'))
             ui.menu_item('Move the scene earlier', on_click=lambda _, s=sc: move_scene(s, -1))
             ui.menu_item('Move the scene later', on_click=lambda _, s=sc: move_scene(s, 1))
+            # a PANELED scene shows as tiles, not a card — its caption is
+            # the handle, so the layout dialog opens from here too
+            ui.menu_item('Layout — pages and feel…',
+                         on_click=lambda _, s=sc: open_layout_dialog_for('scene', s))
             ui.menu_item('Add a panel to this scene',
                          on_click=lambda _, s=sc: post_user_message(
                              state, f"Add another panel to scene '{s.name}'."))
@@ -1144,59 +1148,6 @@ def view_issue(state: APPState):
                 ui.label(str(folio)).classes('page-folio')
         sh._props['data-banchor'] = f'scene-{sc.scene_id}'
         return sh
-    def slip_sheet(scs):
-        """MANUSCRIPT SLIPS: a run of bare scenes clipped to one sheet as
-        working paper — each slip carries its own cap, words and tools."""
-        with ui.element('div').classes('book-page book-page--script book-page--slips') as sh:
-            for sc in scs:
-                text = sc.story or ''
-                wc = len(text.split())
-                slip = ui.element('div').classes('page-slip')
-                slip._props['data-banchor'] = f'scene-{sc.scene_id}'
-                with slip:
-                    cap = ui.label(f'{sc.scene_number} · {sc.name}'.upper()).classes('page-cap')
-                    with cap:
-                        scene_menu(sc)
-                    cap.on('click.stop', lambda _: None)
-                    with ui.element('div').classes('slip-body'):
-                        if text:
-                            ui.markdown(text).classes('script-text')
-                        else:
-                            ui.label('Nothing written for this scene yet.') \
-                                .classes('page-ghost-hint')
-                    if wc > 60:
-                        # a slip is a third of a page — every fade gets a door
-                        ui.chip('continues — open to read', icon='auto_stories') \
-                            .props('dense outline clickable size=sm').classes('script-continues') \
-                            .on('click', lambda _, s=sc: edit_text_dialog(
-                                f'Scene {s.scene_number} — {s.name}', s.story,
-                                lambda v, sid=s.scene_id: save_scene_text(sid, v),
-                                f"Let's work on scene '{s.name}' together — read it "
-                                f"back to me and we'll develop it."))
-                    with ui.row().classes('script-foot items-center flex-nowrap').style('gap: 2px;'):
-                        footer_btn('edit', 'Rewrite the scene',
-                                   lambda _, s=sc: edit_text_dialog(
-                                       f'Scene {s.scene_number} — {s.name}', s.story,
-                                       lambda v, sid=s.scene_id: save_scene_text(sid, v),
-                                       f"Let's work on scene '{s.name}' together — read it "
-                                       f"back to me and we'll develop it."))
-                        if text and wc >= 25:
-                            ui.chip('break it into panels', icon='grid_on') \
-                                .props('dense outline clickable size=sm') \
-                                .on('click', lambda _, s=sc: post_user_message(
-                                    state, f"Break scene '{s.name}' into panels."))
-                        else:
-                            ui.chip('develop it with me', icon='forum') \
-                                .props('dense outline clickable size=sm') \
-                                .tooltip("It's thin — I'll interview you and we'll build it out") \
-                                .on('click', lambda _, s=sc: post_user_message(
-                                    state, f"Scene '{s.name}' is too thin to panelize — "
-                                           f"interview me and help me develop it."))
-                        ui.space()
-                        footer_btn('close', 'Tear this scene out…',
-                                   lambda _, s=sc: post_user_message(
-                                       state, f"I would like to delete scene '{s.name}'."))
-        return sh
     def open_layout_dialog(ordered_panel_ids):
         """THE LAYOUT SWATCH BOOK: every exact-fill layout for this page's
         panel count, as printer's swatches — pick one and the panels take
@@ -1482,34 +1433,10 @@ def view_issue(state: APPState):
                         segments.append(('turn-door', sc.scene_number))
                 flush()
 
-                # MANUSCRIPT SLIPS: at panels altitude, a run of bare scenes
-                # packs 2–3 slips to a sheet — working paper clipped into the
-                # book, not seventeen full pages of it.  (At SCENES detail
-                # every scene still gets its own manuscript page.)
-                packed, slips = [], []
-
-                def flush_slips():
-                    nonlocal slips
-                    while slips:
-                        take, wc = [], 0
-                        while slips and len(take) < 3:
-                            w = len((slips[0].story or '').split())
-                            if take and len(take) >= 2 and wc + w > 120:
-                                break
-                            take.append(slips.pop(0))
-                            wc += w
-                        packed.append(('slips', take))
-                for kind, seg in segments:
-                    if kind == 'manuscript':
-                        slips.append(seg)
-                    elif kind == 'turn-door' and slips:
-                        continue   # doors fold into a running slip wall
-                    else:
-                        flush_slips()
-                        packed.append((kind, seg))
-                flush_slips()
-                segments = packed
-
+                # ONE WAY TO SHOW A SCENE: a bare scene is its manuscript
+                # card — the SAME card, with the same layout button, at
+                # every altitude.  (Slip-packing was a second face; the
+                # author ruled one.)
                 first_tiles = {ps[0].panel_id: sc for sc in scenes_all
                                for ps in [panels_by_scene[sc.scene_id]] if ps}
                 folio = 0
@@ -1574,10 +1501,10 @@ def view_issue(state: APPState):
                             run_pages, _note = flow_run(part, pages=_budget)
                             for cells, grid_h in run_pages:
                                 flow_sheet(cells, grid_h)
-                    elif kind == 'slips':
+                    elif kind == 'manuscript':
                         # bare scenes hold their place but don't PRINT —
                         # no folio, so screen and book agree on page numbers
-                        _last_sheet = slip_sheet(seg)
+                        _last_sheet = scene_sheet(seg)
                     elif kind == 'turn-door':
                         insert_door(seg, host=_last_sheet)
                     else:

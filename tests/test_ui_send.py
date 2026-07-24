@@ -353,10 +353,11 @@ async def test_a_handed_full_page_wears_its_own_shape_in_the_book(user: User) ->
 
 @pytest.mark.module_under_test(main)
 @pytest.mark.asyncio
-async def test_slips_pack_every_bare_scene_exactly_once(user: User) -> None:
-    """MANUSCRIPT SLIPS: at the PANELS stop every bare scene appears exactly
-    once, in reading order, 1-3 to a sheet — and the printed pagination
-    (view/print folio parity) is untouched by the packing."""
+async def test_bare_scenes_show_as_the_one_manuscript_card(user: User) -> None:
+    """ONE WAY TO SHOW A SCENE: at the book altitude every bare scene is
+    its manuscript card — the same card SCENES altitude shows, layout
+    button and all — exactly once, in reading order, no slip-packing.
+    The print pagination is untouched (cards don't print)."""
     main.LocalStorage = _TmpStorage
     json.dump({"selection": [{"name": "Series", "id": None, "kind": "all-series"},
                              {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"},
@@ -365,7 +366,7 @@ async def test_slips_pack_every_bare_scene_exactly_once(user: User) -> None:
     await user.open(_url_for([{"name": "Series", "id": None, "kind": "all-series"},
                              {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"},
                              {"name": "C", "id": "witchlight-carnival", "kind": "issue"}]))
-    await user.should_see("COLOPHON")          # default dial stop is PANELS
+    await user.should_see("COLOPHON")
 
     from schema import SceneModel, Panel
     WL, CARN = "wonders-of-the-witchlight", "witchlight-carnival"
@@ -375,17 +376,15 @@ async def test_slips_pack_every_bare_scene_exactly_once(user: User) -> None:
     bare = [sc for sc in scenes if not storage.read_all_objects(
         Panel, {"series_id": WL, "issue_id": CARN, "scene_id": sc.scene_id})]
 
-    sheets = [e for e in user.client.elements.values()
-              if 'book-page--slips' in getattr(e, "_classes", [])]
-    slips_per_sheet = [[c for c in sh.default_slot.children
-                        if 'page-slip' in getattr(c, "_classes", [])] for sh in sheets]
-    assert slips_per_sheet and all(1 <= len(s) <= 3 for s in slips_per_sheet)
+    anchors = [str(e._props.get('data-banchor', ''))
+               for e in user.client.elements.values()
+               if str(e._props.get('data-banchor', '')).startswith('scene-')]
+    assert anchors == [f'scene-{sc.scene_id}' for sc in bare], \
+        "every bare scene appears exactly once, in reading order"
+    assert not any('page-slip' in getattr(e, "_classes", [])
+                   for e in user.client.elements.values()), "no second face"
 
-    # one slip per bare scene, in reading order, panelled scenes never slip
-    banchors = [s._props['data-banchor'] for slips in slips_per_sheet for s in slips]
-    assert banchors == [f'scene-{sc.scene_id}' for sc in bare]
-
-    # slips are view-only working paper: the print pagination is unchanged
+    # the cards are view-only working paper: the print pagination is unchanged
     from helpers.stitcher import stitch_pages
     flow = [e for e in user.client.elements.values()
             if str(e._props.get('data-banchor', '')).startswith('flow-')]
@@ -1067,3 +1066,52 @@ async def test_face_filters_layer_the_book(user: User) -> None:
     await user.should_see("COLOPHON")
     assert lit('detail-beats') and not lit('detail-roughs') and not lit('detail-proofs'), \
         "BEATS alone reads the bare script"
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_asset_drop_reaches_send_end_to_end(user: User, monkeypatch) -> None:
+    """THE WHOLE DROP WIRE, minus the billed agent: a dropped image on a
+    create card saves the upload and the create-ask actually reaches
+    send() — post_user_message must never depend on a clickable button."""
+    import base64
+    from PIL import Image as _Img
+    from io import BytesIO
+    main.LocalStorage = _TmpStorage
+    sent = []
+
+    async def _fake_send(state):
+        sent.append(state.user_input.value)
+    import messaging as _messaging
+    monkeypatch.setattr(_messaging, "send", _fake_send)
+
+    json.dump({"selection": [{"name": "Series", "id": None, "kind": "all-series"},
+                             {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"}],
+               "messages": [], "dark_mode": False}, open(gui_state.STATE_FILEPATH, "w"))
+    await user.open(_url_for([{"name": "Series", "id": None, "kind": "all-series"},
+                             {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"}]))
+    await user.should_see(marker="conversation")
+
+    buf = BytesIO(); _Img.new("RGB", (8, 8), (9, 9, 9)).save(buf, "PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    from gui.create_asset import handle_asset_drop
+    state = main.app_state if hasattr(main, 'app_state') else None
+    # the page's own state rides the client — find it via the input element
+    states = [e for e in user.client.elements.values()
+              if getattr(e, '_markers', None) and 'conversation' in e._markers]
+    assert states, "the conversation box exists"
+    # reach the APPState through the registered ui.on handler's closure is
+    # brittle — drive the handler with a stub carrying the real elements
+    from types import SimpleNamespace
+    st = SimpleNamespace(storage=_TmpStorage(), user_input=states[0],
+                         is_dirty=False, refresh_details=lambda: None,
+                         selection=[])
+    handle_asset_drop(st, {"kind": "outfit", "series": "wonders-of-the-witchlight",
+                           "character": "", "name": "smoke-cloak.png",
+                           "data": data_url})
+    for _ in range(50):
+        if sent:
+            break
+        await asyncio.sleep(0.1)
+    assert sent and "WARDROBE" in sent[0] and "smoke-cloak" in sent[0].lower(), \
+        "the create-ask reached send() without any button click"

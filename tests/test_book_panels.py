@@ -182,7 +182,7 @@ def test_layout_button_rides_the_cards_like_panels():
     helper = src[i:i + 800]
     assert "page-tools" in helper and "dashboard_customize" in helper, \
         "same button design, same corner as the flow pages"
-    scene = src[src.index("def scene_sheet"):src.index("def slip_sheet")]
+    scene = src[src.index("def scene_sheet"):src.index("def open_layout_dialog(")]
     assert "layout_page_tools('scene'" in scene, "scene cards carry it"
     story = src[src.index("def story_sheet"):src.index("def save_insert_description")]
     assert "layout_page_tools('story'" in story, "story cards carry it"
