@@ -93,42 +93,65 @@ def dress_panel_from_image(state, storage, series_id, issue_id, scene_id,
                     FrameLayout.PORTRAIT if ratio < 0.87 else FrameLayout.SQUARE)
     fresh.shape_locked = True
     fresh.figure_images['background/plate'] = locator
+    provisional = None
     if (fresh.name or '').strip().lower() in ('', 'unwritten panel'):
+        # a provisional name from the file — the CONTENT names it for real
+        # when the describer reads the picture (below)
         stem = os.path.splitext(os.path.basename(e.name or ''))[0]
-        fresh.name = (stem.replace('-', ' ').replace('_', ' ').strip()
-                      or 'Dropped panel')
+        provisional = (stem.replace('-', ' ').replace('_', ' ').strip()
+                       or 'Dropped panel')
+        fresh.name = provisional
     storage.update_object(fresh)
     state.is_dirty = True
     note(f"🖼 panel {fresh.panel_number} took the dropped image — it lies on "
          f"the light table as the background, the frame locked to the "
          f"image's own shape")
 
-    # THE WORDS FROM THE PICTURE — only where the author hasn't written,
-    # and off the event loop: the description lands when it lands
-    if not (fresh.description or '').strip():
+    # THE WORDS FROM THE PICTURE — name AND description, only where the
+    # author hasn't written, off the event loop: they land when they land
+    if provisional or not (fresh.description or '').strip():
         pk = dict(fresh.primary_key)
 
         def job():
+            from pydantic import BaseModel as _BM
             from helpers.generator import invoke_generate_api
-            return str(invoke_generate_api(
-                "Describe what this comic panel SHOWS, as a visual "
-                "description an artist could re-ink faithfully: subject, "
-                "action, staging, setting, lighting, palette.  Present "
-                "tense, comics vocabulary (panel, frame, figure — never "
-                "camera talk).  One short paragraph.", image=locator))
 
-        def after(desc):
-            if not (desc or '').strip():
+            class PanelWords(_BM):
+                name: str
+                description: str
+            return invoke_generate_api(
+                "Look at this comic panel image.  Give it a NAME — 2-4 "
+                "words, unique to what THIS picture shows (its subject or "
+                "moment, never a generic label) — and a DESCRIPTION: what "
+                "the panel shows, as a visual description an artist could "
+                "re-ink faithfully (subject, action, staging, setting, "
+                "lighting, palette; present tense, comics vocabulary — "
+                "panel, frame, figure — never camera talk; one short "
+                "paragraph).", image=locator, text_format=PanelWords)
+
+        def after(words, provisional=provisional):
+            if words is None:
                 return
             p2 = storage.read_object(Panel, pk)
-            if p2 is None or (p2.description or '').strip():
-                return               # the author got there first — theirs wins
-            p2.description = desc.strip()
-            storage.update_object(p2)
-            state.is_dirty = True
-            note("✍️ wrote the panel's description from its picture")
+            if p2 is None:
+                return
+            changed = False
+            wname = (getattr(words, 'name', '') or '').strip()
+            if wname and provisional and (p2.name or '').strip() == provisional:
+                # the content names it — unless the author renamed meanwhile
+                p2.name = wname
+                changed = True
+            wdesc = (getattr(words, 'description', '') or '').strip()
+            if wdesc and not (p2.description or '').strip():
+                p2.description = wdesc      # the author got there first? theirs wins
+                changed = True
+            if changed:
+                storage.update_object(p2)
+                state.is_dirty = True
+                note(f"✍️ the picture named its panel — “{p2.name}” — and "
+                     f"wrote its description")
         from helpers.render_queue import enqueue_renders
-        enqueue_renders(state, [("describing the dropped panel", job, after)],
+        enqueue_renders(state, [("reading the dropped panel", job, after)],
                         role='the Editor')
     return fresh
 

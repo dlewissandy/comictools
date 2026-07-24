@@ -3341,9 +3341,17 @@ def light_table(state: APPState, panel, scene, setting,
             # THE BACKGROUND LAYER — a row ONLY when a plate is actually laid, so
             # removing it clears its row like every other layer (no turds left).
             if background:
-                bg_label = "Background — " + (setting.name if setting else 'the take')
+                # THE LABEL TELLS THE TRUTH: the setting's name only when
+                # the plate IS that setting's own art — a dropped or split
+                # plate wears its real origin, never a borrowed name
+                _setting_art = set((setting.images or {}).values()) if setting else set()
                 if split_plate and background == split_plate:
-                    bg_label += " (split from the take)"
+                    bg_label = "Background — split from the take"
+                elif setting is not None and background in _setting_art:
+                    bg_label = "Background — " + setting.name
+                else:
+                    bg_label = ("Background — "
+                                + ((panel.name or '').strip() or 'the dropped art'))
                 with ui.row().classes('light-layer w-full items-center flex-nowrap').style('gap: 6px;'):
                     eye(bg_layer)
                     # PIN TO THE LIGHTBOX — like any other layer: a pinned

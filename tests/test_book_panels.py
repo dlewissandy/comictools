@@ -78,12 +78,15 @@ def _png_event(w, h, name):
     return SimpleNamespace(content=buf, name=name, type="image/png")
 
 
-def _sync_board(monkeypatch, description="A LANTERN-LIT MIDWAY at dusk."):
+def _sync_board(monkeypatch, name="Lantern Midway",
+                description="A LANTERN-LIT MIDWAY at dusk."):
     import helpers.render_queue as rq
     import helpers.generator as g
     monkeypatch.setattr(rq, "enqueue_renders",
                         lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
-    monkeypatch.setattr(g, "invoke_generate_api", lambda prompt, **kw: description)
+    monkeypatch.setattr(g, "invoke_generate_api",
+                        lambda prompt, **kw: SimpleNamespace(
+                            name=name, description=description))
 
 
 def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
@@ -103,19 +106,21 @@ def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
     fresh = storage.read_object(Panel, bare.primary_key)
     assert fresh.aspect == FrameLayout.LANDSCAPE, "the image's own shape"
     assert fresh.shape_locked, "…and the flow must honor it"
-    assert fresh.name == "midway at dusk", "named from the file"
+    assert fresh.name == "Lantern Midway", \
+        "named from the PICTURE's content, not the file or the setting"
     plate = (fresh.figure_images or {}).get('background/plate')
     assert plate and os.path.exists(plate), "the picture lies on the table"
     assert fresh.image is None, "a plate is not a proof"
     assert fresh.description == "A LANTERN-LIT MIDWAY at dusk.", \
         "the words were written from the picture"
     assert any("took the dropped image" in n for n in notes)
+    assert any("named its panel" in n for n in notes)
 
 
 def test_drop_never_clobbers_the_authors_words(storage, monkeypatch):
     """A drop dresses the ART; the author's name and description stand."""
     import gui.issue as gi
-    _sync_board(monkeypatch, description="machine words")
+    _sync_board(monkeypatch, name="Machine Name", description="machine words")
     sc, bare = _bare_panel(storage)
     bare = storage.read_object(Panel, bare.primary_key)
     bare.name = "The Gatekeeper"
@@ -153,7 +158,7 @@ def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
     when art lands on a placeholder tile) dresses that exact panel."""
     import base64
     import gui.issue as gi
-    _sync_board(monkeypatch)
+    _sync_board(monkeypatch, name="Gate Banners Rise")
     sc, bare = _bare_panel(storage)
     buf = BytesIO()
     Image.new("RGB", (700, 1200), (20, 20, 60)).save(buf, "PNG")   # tall
@@ -165,7 +170,7 @@ def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
         "panel": bare.panel_id, "name": "gate-banners.png",
         "mime": "image/png", "data": data_url})
     fresh = storage.read_object(Panel, bare.primary_key)
-    assert fresh.name == "gate banners"
+    assert fresh.name == "Gate Banners Rise"
     assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked
     assert (fresh.figure_images or {}).get('background/plate')
 
