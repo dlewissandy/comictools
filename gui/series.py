@@ -165,6 +165,31 @@ def view_series(state: APPState):
                 packer=packer, variants=[(3, 2), (6, 4)],
                 overlap_caption=_create_cap("Settings", "setting")
                 ).style('margin-top: 0px; margin-bottom: 0px')
+        # THE SHOTS HANG ON THE WALL TOO: a background saved from the light
+        # table (or any named shot) is an asset the author made — it shows
+        # beside its setting, never buried inside the setting's page
+        from gui.constants import TAILWIND_CARD
+        from gui.selection import SelectedKind
+        for _st in settings:
+            for _shot in (_st.shots or []):
+                _art = next((v for v in (_shot.images or {}).values()
+                             if v and os.path.exists(v)), None)
+                if not _art:
+                    continue
+                with packer.place_cell([(3, 2), (6, 4)], fudge=True):
+                    _card = ui.card().classes(TAILWIND_CARD + ' mosaic-card relative cursor-pointer')
+                    with _card:
+                        ui.image(source=_art).props('fit=cover') \
+                            .classes('absolute inset-0 w-full h-full')
+                        ui.label(f'{_shot.name} · {_st.name}'.upper()) \
+                            .classes('caption-box caption-box-sm') \
+                            .style('position: absolute; bottom: 4px; left: 4px; '
+                                   'z-index: 6; font-size: .6rem;')
+                    _card.tooltip(f"'{_shot.name}' — a background of {_st.name}; "
+                                  f"open the setting")
+                    _card.on('click', lambda _, s=_st: state.change_selection(
+                        new=[*state.selection, SelectionItem(
+                            name=s.name, id=s.setting_id, kind=SelectedKind.SETTING)]))
         create_drop_card(state, series.series_id, "setting",
             'Drop an image to create a setting', packer=packer,
             overlap_caption=None if settings else _create_cap("Settings", "setting"))

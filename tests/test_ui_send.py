@@ -1115,3 +1115,30 @@ async def test_asset_drop_reaches_send_end_to_end(user: User, monkeypatch) -> No
         await asyncio.sleep(0.1)
     assert sent and "WARDROBE" in sent[0] and "smoke-cloak" in sent[0].lower(), \
         "the create-ask reached send() without any button click"
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_saved_backgrounds_hang_on_the_assets_wall(user: User) -> None:
+    """A background saved from the light table (a setting SHOT) is an asset
+    the author made — it hangs on the series assets wall beside its
+    setting, never buried inside the setting's page."""
+    from PIL import Image as _Img
+    from schema import Setting
+    from schema.setting import SettingShot
+    main.LocalStorage = _TmpStorage
+    storage = _TmpStorage()
+    setting = storage.read_all_objects(Setting, {"series_id": "wonders-of-the-witchlight"},
+                                       order_by="name")[0]
+    art = os.path.join(_tmp, "shot-art.png")
+    _Img.new("RGB", (300, 200), (60, 30, 90)).save(art)
+    setting.shots = [*(setting.shots or []), SettingShot(
+        shot_id="tent-at-dusk", name="Tent at Dusk", images={"vintage-four-color": art})]
+    storage.update_object(setting)
+
+    sel = [{"name": "Series", "id": None, "kind": "all-series"},
+           {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"}]
+    json.dump({"selection": sel, "messages": [], "dark_mode": False},
+              open(gui_state.STATE_FILEPATH, "w"))
+    await user.open(_url_for(sel))
+    await user.should_see(f"TENT AT DUSK · {setting.name.upper()}")
