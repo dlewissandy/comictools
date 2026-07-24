@@ -645,28 +645,30 @@ if (!window._roughDragInit) {
     }
   });
 
-  // THE CONVERSATION TAKES PICTURES TOO: an image dropped on the box lands
-  // like a paste — an armed one-shot intercept (add-panel-from-image) takes
-  // it first, else it files as a reference on the thing being worked on
+  // A PLACEHOLDER PANEL TAKES ART DIRECTLY: drop an image on a bare tile
+  // in the open book and the panel dresses itself from the picture —
+  // plate laid, frame locked to the image's own shape
   document.addEventListener('dragover', (e) => {
-    const box = e.target.closest && e.target.closest('.conversation-drop');
-    if (box && e.dataTransfer) { e.preventDefault(); box.classList.add('drop-ready'); }
+    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
+    if (zone && e.dataTransfer) { e.preventDefault(); zone.classList.add('drop-ready'); }
   });
   document.addEventListener('dragleave', (e) => {
-    const box = e.target.closest && e.target.closest('.conversation-drop');
-    if (box) box.classList.remove('drop-ready');
+    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
+    if (zone) zone.classList.remove('drop-ready');
   });
   document.addEventListener('drop', (e) => {
-    const box = e.target.closest && e.target.closest('.conversation-drop');
-    if (!box) return;
-    box.classList.remove('drop-ready');
+    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
+    if (!zone) return;
+    zone.classList.remove('drop-ready');
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (!f || !(f.type||'').startsWith('image/')) return;
     e.preventDefault();
     e.stopPropagation();
     const r = new FileReader();
-    r.onload = () => emitEvent('clipboard_image', {data: r.result, mime: f.type,
-                                                   name: f.name || ''});
+    r.onload = () => emitEvent('panel_plate_drop', {
+      series: zone.dataset.series, issue: zone.dataset.issue,
+      scene: zone.dataset.scene, panel: zone.dataset.panel,
+      name: f.name || '', mime: f.type, data: r.result});
     r.readAsDataURL(f);
   }, true);
 
@@ -1075,11 +1077,8 @@ def current_board(state):
 
 
 def handle_clipboard_image(state, args: dict):
-    """An image handed to the studio (pasted anywhere, or dropped on the
-    conversation box).  An armed ONE-SHOT image intercept takes it first —
-    the conversation is the modal, for pictures too.  Otherwise: on a
-    board, offer take / table-reference / plate; on any other view, file it
-    as a reference on the object being worked on."""
+    """A pasted image: on a board, offer take / table-reference / plate; on
+    any other view, file it as a reference on the object being worked on."""
     import base64
     from io import BytesIO
     from uuid import uuid4
@@ -1089,13 +1088,6 @@ def handle_clipboard_image(state, args: dict):
     raw = base64.b64decode(data_url.split(',', 1)[1])
     mime = (args or {}).get('mime') or 'image/png'
     name = (args or {}).get('name') or f"pasted-{uuid4().hex[:6]}.png"
-    ic = getattr(state, '_image_intercept', None)
-    if ic is not None:
-        state._image_intercept = None
-        _what, handler = ic
-        from types import SimpleNamespace
-        handler(SimpleNamespace(name=name, content=BytesIO(raw), type=mime))
-        return
     board = current_board(state)
     if board is None:
         from types import SimpleNamespace

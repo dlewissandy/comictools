@@ -63,34 +63,44 @@ def test_missing_neighbor_adds_nothing(storage):
     assert len(fresh) == len(ps)
 
 
-def test_dropped_image_becomes_a_locked_panel_with_plate_and_words(storage, monkeypatch):
-    """The whole promise: panel after the neighbor, image as the light-table
-    background plate, aspect read off the image and LOCKED, description
-    generated from the picture (queued — the studio never freezes)."""
-    import gui.issue as gi
+def _bare_panel(storage):
+    """A fresh placeholder to drop onto — added beside a real neighbor."""
+    from gui.issue import insert_panel_beside
+    sc, ps = _first_scene_with_panels(storage)
+    return sc, insert_panel_beside(storage, WL, CARN, sc.scene_id,
+                                   ps[0].panel_id, 1)
+
+
+def _png_event(w, h, name):
+    buf = BytesIO()
+    Image.new("RGB", (w, h), (40, 60, 90)).save(buf, "PNG")
+    buf.seek(0)
+    return SimpleNamespace(content=buf, name=name, type="image/png")
+
+
+def _sync_board(monkeypatch, description="A LANTERN-LIT MIDWAY at dusk."):
     import helpers.render_queue as rq
     import helpers.generator as g
-
-    # the drawing board runs synchronously here; the describer is canned
     monkeypatch.setattr(rq, "enqueue_renders",
                         lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
-    monkeypatch.setattr(g, "invoke_generate_api",
-                        lambda prompt, **kw: "A LANTERN-LIT MIDWAY at dusk.")
+    monkeypatch.setattr(g, "invoke_generate_api", lambda prompt, **kw: description)
 
-    sc, ps = _first_scene_with_panels(storage)
-    anchor = ps[0]
-    buf = BytesIO()
-    Image.new("RGB", (1200, 700), (40, 60, 90)).save(buf, "PNG")   # wide
-    buf.seek(0)
-    ev = SimpleNamespace(content=buf, name="midway-at-dusk.png", type="image/png")
+
+def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
+    """The whole promise: the image lays as the light-table background
+    plate, the frame takes the image's own shape and LOCKS, the panel
+    names itself from the file, and the description is written from the
+    picture (queued — the studio never freezes)."""
+    import gui.issue as gi
+    _sync_board(monkeypatch)
+    sc, bare = _bare_panel(storage)
+    ev = _png_event(1200, 700, "midway-at-dusk.png")     # wide
     notes = []
-    state = SimpleNamespace(is_dirty=False)
-
-    new = gi.panel_from_dropped_image(state, storage, WL, CARN, sc.scene_id,
-                                      anchor.panel_id, ev, note=notes.append)
-    assert new is not None
-    fresh = storage.read_object(Panel, new.primary_key)
-    assert fresh.panel_number == anchor.panel_number + 1, "lands right after"
+    out = gi.dress_panel_from_image(SimpleNamespace(is_dirty=False), storage,
+                                    WL, CARN, sc.scene_id, bare.panel_id,
+                                    ev, note=notes.append)
+    assert out is not None
+    fresh = storage.read_object(Panel, bare.primary_key)
     assert fresh.aspect == FrameLayout.LANDSCAPE, "the image's own shape"
     assert fresh.shape_locked, "…and the flow must honor it"
     assert fresh.name == "midway at dusk", "named from the file"
@@ -99,64 +109,62 @@ def test_dropped_image_becomes_a_locked_panel_with_plate_and_words(storage, monk
     assert fresh.image is None, "a plate is not a proof"
     assert fresh.description == "A LANTERN-LIT MIDWAY at dusk.", \
         "the words were written from the picture"
-    assert any("dropped image became panel" in n for n in notes)
+    assert any("took the dropped image" in n for n in notes)
 
 
-def test_dropped_non_image_adds_nothing(storage):
+def test_drop_never_clobbers_the_authors_words(storage, monkeypatch):
+    """A drop dresses the ART; the author's name and description stand."""
     import gui.issue as gi
-    sc, ps = _first_scene_with_panels(storage)
+    _sync_board(monkeypatch, description="machine words")
+    sc, bare = _bare_panel(storage)
+    bare = storage.read_object(Panel, bare.primary_key)
+    bare.name = "The Gatekeeper"
+    bare.description = "Edda at the gate, lantern high."
+    storage.update_object(bare)
+    out = gi.dress_panel_from_image(SimpleNamespace(is_dirty=False), storage,
+                                    WL, CARN, sc.scene_id, bare.panel_id,
+                                    _png_event(700, 1200, "x.png"))
+    fresh = storage.read_object(Panel, out.primary_key)
+    assert fresh.name == "The Gatekeeper", "the author's name stands"
+    assert fresh.description == "Edda at the gate, lantern high.", \
+        "the author's words are never clobbered"
+    assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked, \
+        "the ART side still dresses: shape taken from the image and locked"
+
+
+def test_dropped_non_image_changes_nothing(storage):
+    import gui.issue as gi
+    sc, bare = _bare_panel(storage)
     ev = SimpleNamespace(content=BytesIO(b"not an image"), name="x.png",
                          type="image/png")
     notes = []
-    out = gi.panel_from_dropped_image(SimpleNamespace(is_dirty=False), storage,
-                                      WL, CARN, sc.scene_id, ps[0].panel_id,
-                                      ev, note=notes.append)
+    out = gi.dress_panel_from_image(SimpleNamespace(is_dirty=False), storage,
+                                    WL, CARN, sc.scene_id, bare.panel_id,
+                                    ev, note=notes.append)
     assert out is None
-    fresh = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
-                                             "scene_id": sc.scene_id})
-    assert len(fresh) == len(ps), "nothing was added"
+    fresh = storage.read_object(Panel, bare.primary_key)
+    assert not (fresh.figure_images or {}) and not fresh.shape_locked, \
+        "the placeholder stands as it was"
     assert notes and "doesn't read as an image" in notes[0]
 
 
-def test_image_intercept_routes_a_paste_or_drop_into_a_panel(storage, monkeypatch):
-    """THE CONVERSATION IS THE MODAL, for pictures too: with the one-shot
-    intercept armed (the tile's 'Add a panel from an image…'), the next
-    image handed to the studio — pasted anywhere or dropped on the
-    conversation box — becomes the panel, and the intercept disarms."""
+def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
+    """The wire from the book: a panel_plate_drop event (the JS emits it
+    when art lands on a placeholder tile) dresses that exact panel."""
     import base64
     import gui.issue as gi
-    import helpers.render_queue as rq
-    import helpers.generator as g
-    from gui.light_table import handle_clipboard_image
-
-    monkeypatch.setattr(rq, "enqueue_renders",
-                        lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
-    monkeypatch.setattr(g, "invoke_generate_api",
-                        lambda prompt, **kw: "Tall banners over the gate.")
-
-    sc, ps = _first_scene_with_panels(storage)
-    anchor = ps[0]
-    state = SimpleNamespace(is_dirty=False, storage=storage)
-    notes = []
-
-    def _handler(ev):
-        gi.panel_from_dropped_image(state, storage, WL, CARN, sc.scene_id,
-                                    anchor.panel_id, ev, note=notes.append)
-    state._image_intercept = ('a new panel after this one', _handler)
-
+    _sync_board(monkeypatch)
+    sc, bare = _bare_panel(storage)
     buf = BytesIO()
     Image.new("RGB", (700, 1200), (20, 20, 60)).save(buf, "PNG")   # tall
     data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-    handle_clipboard_image(state, {"data": data_url, "mime": "image/png",
-                                   "name": "gate-banners.png"})
-
-    assert state._image_intercept is None, "the intercept is ONE-shot"
-    fresh = storage.read_all_objects(Panel, {"series_id": WL, "issue_id": CARN,
-                                             "scene_id": sc.scene_id},
-                                     order_by="panel_number")
-    assert len(fresh) == len(ps) + 1
-    new = next(p for p in fresh if p.name == "gate banners")
-    assert new.panel_number == anchor.panel_number + 1
-    assert new.aspect == FrameLayout.PORTRAIT and new.shape_locked
-    assert new.description == "Tall banners over the gate."
-    assert (new.figure_images or {}).get('background/plate')
+    state = SimpleNamespace(is_dirty=False, storage=storage,
+                            refresh_details=lambda: None)
+    gi.handle_panel_plate_drop(state, {
+        "series": WL, "issue": CARN, "scene": sc.scene_id,
+        "panel": bare.panel_id, "name": "gate-banners.png",
+        "mime": "image/png", "data": data_url})
+    fresh = storage.read_object(Panel, bare.primary_key)
+    assert fresh.name == "gate banners"
+    assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked
+    assert (fresh.figure_images or {}).get('background/plate')

@@ -551,6 +551,9 @@ def init_layout(logger):
                 border: 1.5px solid #1c1a17; background: #fff;
                 transition: box-shadow .12s; }
         .tile:hover { box-shadow: inset 0 0 0 2px #c62828; z-index: 5; }
+        /* A PLACEHOLDER PANEL: a bare tile takes dropped art directly */
+        .tile.panel-drop-zone { outline: 2px dashed rgba(110, 100, 80, .45);
+                                outline-offset: -5px; }
         .tile-beat { position: absolute; inset: 0; background: #f9f4e0;
                      padding: 4px 6px; overflow: hidden; }
         .tile-beat--capped { padding-top: 16px; }
@@ -780,8 +783,7 @@ def init_layout(logger):
         user_input = ui.textarea(placeholder=placeholder) \
             .props('rounded outlined autogrow input-class=mx-3 '
                    'input-style="max-height: 160px; overflow-y: auto"') \
-            .classes('w-full self-center conversation-drop') \
-            .style('flex-grow: 1; width: 100vh;') \
+            .classes('w-full self-center').style('flex-grow: 1; width: 100vh;') \
             .mark('conversation')
 
         send_button = ui.button('Send', icon='send').props('rounded unelevated').classes('q-ml-sm')
@@ -1216,6 +1218,8 @@ def build_page(selection_override: list[SelectionItem] | None = None):
     ui.on('clipboard_image', lambda e: handle_clipboard_image(state, e.args))
     from gui.create_asset import handle_asset_drop
     ui.on('asset_drop', lambda e: handle_asset_drop(state, e.args))
+    from gui.issue import handle_panel_plate_drop
+    ui.on('panel_plate_drop', lambda e: handle_panel_plate_drop(state, e.args))
 
     def _board_tick():
         # the chip reads the ON-DISK docket, so every window sees the work

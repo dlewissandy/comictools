@@ -62,68 +62,110 @@ def insert_panel_beside(storage, series_id, issue_id, scene_id, panel_id,
     return new_panel
 
 
-def panel_from_dropped_image(state, storage, series_id, issue_id, scene_id,
-                             panel_id, e, note=lambda text: None):
-    """A DROPPED IMAGE BECOMES A PANEL, right after its neighbor: the
-    picture lays on the new panel's light table as the background plate,
-    the frame takes (and LOCKS) the image's own shape, and the panel
-    description is written from the picture on the drawing board — the
-    studio never freezes waiting for words.  Returns the new Panel."""
+def dress_panel_from_image(state, storage, series_id, issue_id, scene_id,
+                           panel_id, e, note=lambda text: None):
+    """A DROPPED IMAGE DRESSES A PLACEHOLDER PANEL: the picture lays on
+    its light table as the background plate, the frame takes (and LOCKS)
+    the image's own shape, and — only where the author hasn't written —
+    the panel names itself from the file and its description is written
+    from the picture on the drawing board.  Nothing the author wrote is
+    ever clobbered, and the studio never freezes waiting for words."""
     import io
     from PIL import Image as _Image
+    panel = storage.read_object(Panel, {"series_id": series_id,
+                                        "issue_id": issue_id,
+                                        "scene_id": scene_id,
+                                        "panel_id": panel_id})
+    if panel is None:
+        note("⚠️ that panel is gone — reopen the book and drop again")
+        return None
     data = e.content.read()
     try:
         with _Image.open(io.BytesIO(data)) as im:
             ratio = im.width / max(im.height, 1)
     except Exception:
-        note("⚠️ that file doesn't read as an image — nothing was added")
+        note("⚠️ that file doesn't read as an image — the panel stands as it was")
         return None
-    aspect = (FrameLayout.LANDSCAPE if ratio > 1.15 else
-              FrameLayout.PORTRAIT if ratio < 0.87 else FrameLayout.SQUARE)
-    new_panel = insert_panel_beside(storage, series_id, issue_id, scene_id,
-                                    panel_id, 1, aspect=aspect, shape_locked=True)
-    if new_panel is None:
-        note("⚠️ that panel is gone — reopen the book and drop again")
-        return None
-    locator = storage.upload_image(obj=new_panel, name=e.name,
+    locator = storage.upload_image(obj=panel, name=e.name,
                                    data=io.BytesIO(data), mime_type=e.type)
-    fresh = storage.read_object(Panel, new_panel.primary_key) or new_panel
-    stem = os.path.splitext(os.path.basename(e.name or ''))[0]
-    fresh.name = (stem.replace('-', ' ').replace('_', ' ').strip()
-                  or 'Dropped panel')
+    fresh = storage.read_object(Panel, panel.primary_key) or panel
+    fresh.aspect = (FrameLayout.LANDSCAPE if ratio > 1.15 else
+                    FrameLayout.PORTRAIT if ratio < 0.87 else FrameLayout.SQUARE)
+    fresh.shape_locked = True
     fresh.figure_images['background/plate'] = locator
+    if (fresh.name or '').strip().lower() in ('', 'unwritten panel'):
+        stem = os.path.splitext(os.path.basename(e.name or ''))[0]
+        fresh.name = (stem.replace('-', ' ').replace('_', ' ').strip()
+                      or 'Dropped panel')
     storage.update_object(fresh)
-    note(f"🆕 the dropped image became panel {fresh.panel_number} — it lies "
-         f"on the light table as the background, the frame locked to the "
+    state.is_dirty = True
+    note(f"🖼 panel {fresh.panel_number} took the dropped image — it lies on "
+         f"the light table as the background, the frame locked to the "
          f"image's own shape")
 
-    # THE WORDS FROM THE PICTURE, off the event loop: the description lands
-    # when it lands; the panel already stands
-    pk = dict(fresh.primary_key)
+    # THE WORDS FROM THE PICTURE — only where the author hasn't written,
+    # and off the event loop: the description lands when it lands
+    if not (fresh.description or '').strip():
+        pk = dict(fresh.primary_key)
 
-    def job():
-        from helpers.generator import invoke_generate_api
-        return str(invoke_generate_api(
-            "Describe what this comic panel SHOWS, as a visual description "
-            "an artist could re-ink faithfully: subject, action, staging, "
-            "setting, lighting, palette.  Present tense, comics vocabulary "
-            "(panel, frame, figure — never camera talk).  One short "
-            "paragraph.", image=locator))
+        def job():
+            from helpers.generator import invoke_generate_api
+            return str(invoke_generate_api(
+                "Describe what this comic panel SHOWS, as a visual "
+                "description an artist could re-ink faithfully: subject, "
+                "action, staging, setting, lighting, palette.  Present "
+                "tense, comics vocabulary (panel, frame, figure — never "
+                "camera talk).  One short paragraph.", image=locator))
 
-    def after(desc):
-        if not (desc or '').strip():
-            return
-        p2 = storage.read_object(Panel, pk)
-        if p2 is None:
-            return
-        p2.description = desc.strip()
-        storage.update_object(p2)
-        state.is_dirty = True
-        note("✍️ wrote the dropped panel's description from its picture")
-    from helpers.render_queue import enqueue_renders
-    enqueue_renders(state, [("describing the dropped panel", job, after)],
-                    role='the Editor')
+        def after(desc):
+            if not (desc or '').strip():
+                return
+            p2 = storage.read_object(Panel, pk)
+            if p2 is None or (p2.description or '').strip():
+                return               # the author got there first — theirs wins
+            p2.description = desc.strip()
+            storage.update_object(p2)
+            state.is_dirty = True
+            note("✍️ wrote the panel's description from its picture")
+        from helpers.render_queue import enqueue_renders
+        enqueue_renders(state, [("describing the dropped panel", job, after)],
+                        role='the Editor')
     return fresh
+
+
+def handle_panel_plate_drop(state, args: dict):
+    """An image dropped on a PLACEHOLDER TILE in the open book — the bare
+    panel dresses itself from the picture.  Runs on the server via ui.on."""
+    import base64
+    from io import BytesIO
+    from types import SimpleNamespace
+    from loguru import logger
+    try:
+        data_url = (args or {}).get('data') or ''
+        if ',' not in data_url:
+            return
+        raw = base64.b64decode(data_url.split(',', 1)[1])
+        series_id = args.get('series')
+        # RESOLVE THE HOUSE: under mount-all the series lives in a house —
+        # the root storage doesn't see it
+        from schema import Series
+        from gui.routes import _storage_holding
+        from storage import registry as _reg
+        st = _storage_holding(state.storage, Series, {"series_id": series_id},
+                              house_of=_reg.house_of_series, key=series_id)
+
+        def note(text):
+            from gui.light_table import table_receipt
+            table_receipt(state, text, bench='the open book')
+        ev = SimpleNamespace(name=args.get('name') or 'dropped.png',
+                             content=BytesIO(raw),
+                             type=(args.get('mime') or 'image/png'))
+        dress_panel_from_image(state, st, series_id, args.get('issue'),
+                               args.get('scene'), args.get('panel'), ev,
+                               note=note)
+        state.refresh_details()
+    except Exception as ex:
+        logger.error(f"panel plate drop failed: {ex}")
 
 
 def view_issue(state: APPState):
@@ -287,21 +329,6 @@ def view_issue(state: APPState):
             receipt(f"🆕 a new panel opened {'before' if offset == 0 else 'after'} "
                     f"its neighbor — pencil its script in")
 
-    def add_panel_from_image(scene_id, panel_id):
-        # THE CONVERSATION IS THE MODAL, for pictures too: no dialog — this
-        # arms a ONE-SHOT image intercept, and the next image dropped on the
-        # conversation box (or pasted anywhere) becomes the panel.  Walking
-        # to another room stands the intercept down.
-        def _handler(ev):
-            panel_from_dropped_image(state, storage, series_id, issue_id,
-                                     scene_id, panel_id, ev, note=receipt)
-        state._image_intercept = ('a new panel after this one', _handler)
-        ui.notify('Drop the panel art on the conversation box (or paste it '
-                  'anywhere) — it becomes a new panel right after this one; '
-                  'the frame locks to the image’s own shape and its '
-                  'description is written from the picture.',
-                  type='info', position='bottom', timeout=6000)
-
     def move_beat(scene_id, panel_id, d):
         sibs = sorted(storage.read_all_objects(Panel, primary_key={
             "series_id": series_id, "issue_id": issue_id, "scene_id": scene_id}),
@@ -435,6 +462,19 @@ def view_issue(state: APPState):
                f'height: {(h / grid_h * live_h) / TRIM_H * 100:.2f}%;')
         t = ui.element('div').classes('tile').style(box)
         t._props['data-banchor'] = f'panel-{panel_id}'
+        # A PLACEHOLDER TAKES ART DIRECTLY: a bare panel (no plate, no
+        # rough, no proof) is a drop target — drop an image on the tile and
+        # the panel dresses itself from the picture (plate laid, frame
+        # locked to the image's own shape, words only where none stand).
+        # Click still opens its light table, as ever.
+        bare = (p is not None and not (p.figure_images or {})
+                and not (p.image and os.path.exists(p.image)))
+        if bare:
+            t.classes('panel-drop-zone')
+            t._props['data-series'] = series_id
+            t._props['data-issue'] = issue_id
+            t._props['data-scene'] = scene_id
+            t._props['data-panel'] = panel_id
 
         def _beat_text():
             with ui.element('div').classes('tile-beat' + (' tile-beat--capped' if cap_scene else '')):
@@ -536,9 +576,6 @@ def view_issue(state: APPState):
                             ui.menu_item('Add a panel after ▸',
                                          on_click=lambda *_, s=scene_id, pid=panel_id:
                                          add_panel_beside(s, pid, 1)).props('dense')
-                            ui.menu_item('Add a panel from an image…',
-                                         on_click=lambda *_, s=scene_id, pid=panel_id:
-                                         add_panel_from_image(s, pid)).props('dense')
                             ui.menu_item('Edit the script…',
                                          on_click=lambda *_, s=scene_id, p=p: edit_text_dialog(
                                              f'Panel {p.panel_number} — {p.name}', p.beat,
@@ -554,7 +591,9 @@ def view_issue(state: APPState):
                                              state, f"I would like to delete panel {p.panel_number} "
                                                     f"('{p.name}') of this scene.")).props('dense')
         if p is not None:
-            t.tooltip(f"panel {p.panel_number}: {p.name or ''} — open its light table")
+            t.tooltip(f"panel {p.panel_number}: {p.name or ''} — open its light table"
+                      + (", or drop art on it to ink the panel from an image"
+                         if bare else ""))
             t.on('click', lambda _, s=scene_id, pid=panel_id: open_scene_panel(s, pid))
         return t
 

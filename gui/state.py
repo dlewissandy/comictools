@@ -222,10 +222,6 @@ class APPState:
             new: The new selection to set.
         """
         from gui.selection import SelectedKind
-        # a walk stands the armed image intercept down — the author changed
-        # the subject, so the next pasted/dropped picture must not become a
-        # panel in a room they left
-        self._image_intercept = None
         # A SCENE IS NEVER A DESTINATION: scenes live in the open book, not on
         # a page of their own.  Selecting one opens the issue to its manuscript
         # page instead — so there is no scene page and no scene chip in the
