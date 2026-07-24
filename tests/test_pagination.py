@@ -37,13 +37,23 @@ def test_all_locked_returns_that_exact_tiling():
 
 
 def test_unlocked_panels_flex_to_complete_the_page():
-    # four 'square 1x' panels can't stay 2x2 (that leaves the page unfilled),
-    # so the flow grows some of them — but it still produces a gapless page
+    # four 'square 1x' panels can't stay 2x2 (that leaves the page unfilled) —
+    # the flow RESIZES them (size is the solver's, free of charge) into a
+    # gapless page without turning a single aspect
     panels = [{"aspect": "square", "size": "1x", "locked": False} for _ in range(4)]
     pages = paginate(panels)
     assert len(pages) == 1 and len(pages[0]["pieces"]) == 4
-    assert pages[0]["flex"] >= 1
+    assert pages[0]["flex"] == 0, "no aspect flexed — the page filled by resizing"
     assert _area(pages[0]["pieces"]) == 60
+
+
+def test_two_panels_make_the_near_splash_page():
+    # the 6x6 near-splash over a 6x4 banner: the one two-panel exact fill
+    panels = [{"aspect": "square", "size": "3x", "locked": True},
+              {"aspect": "landscape", "size": "2x", "locked": True}]
+    pages = paginate(panels)
+    assert len(pages) == 1
+    assert [(w, h) for (_x, _y, w, h) in pages[0]["pieces"]] == [(6, 6), (6, 4)]
 
 
 def test_lock_is_honored_while_neighbors_flex():
@@ -81,16 +91,18 @@ def test_flow_splits_into_contiguous_reading_order_pages():
         assert _area(p["pieces"]) == 60
 
 
-@pytest.mark.parametrize("n", [1, 2, 3])
+@pytest.mark.parametrize("n", [1, 3])
 def test_error_when_too_few_for_an_exact_page(n):
+    # 1 is below every tiling; 3 clears the floor (2 tiles now) but no
+    # three-piece tiling exists — both walls speak plainly
     with pytest.raises(LayoutImpossible) as ei:
         paginate([{"aspect": "square", "size": "1x", "locked": False}] * n)
-    assert "exact page" in str(ei.value)
+    assert ("exact page" in str(ei.value)) or ("remainder" in str(ei.value))
 
 
 def test_error_when_locked_to_an_unprintable_shape():
     panels = [{"aspect": "square", "size": "1x", "locked": False} for _ in range(4)]
-    panels[1] = {"aspect": "square", "size": "3x", "locked": True}   # no 3x square piece
+    panels[1] = {"aspect": "landscape", "size": "3x", "locked": True}  # 9 units wide — off the paper
     with pytest.raises(LayoutImpossible) as ei:
         paginate(panels)
     assert ei.value.panel_index == 1

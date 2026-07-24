@@ -1242,7 +1242,7 @@ def view_issue(state: APPState):
         with studio_dialog(f'THE SWATCH BOOK — {n}-PANEL PAGES', min_w=560, max_w=860) as dlg:
             if not swatches:
                 ui.label(f"No exact-fill layout tiles a page with {n} panels — "
-                         f"exact fills exist for 4 to 15.  Add or remove a panel, "
+                         f"exact fills exist for 2 and 4 to 15.  Add or remove a panel, "
                          f"or let the book keep flowing.").classes('text-sm q-mt-sm')
             else:
                 ui.label(f"{len(swatches)} layouts fill the page exactly — mirrored "

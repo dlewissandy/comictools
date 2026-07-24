@@ -1,11 +1,12 @@
 """THE LAYOUT SWATCH BOOK: every exact tiling of the printed page.
 
 The book's page is a 6-wide x 10-tall unit grid, and its panels come in
-six shapes the stitcher already speaks: square 1x (2x2), landscape 1x
-(3x2), portrait 1x (2x3), square 2x (4x4), landscape 2x (6x4), portrait
-2x (4x6).  There are 1125 exact tilings of the page with those pieces —
-354 once mirrored and rotated twins are identified (the author's
-catalog: unique_6x10_tilings.pdf).
+seven shapes the stitcher speaks: square 1x (2x2), landscape 1x (3x2),
+portrait 1x (2x3), square 2x (4x4), landscape 2x (6x4), portrait 2x
+(4x6), and the square 3x (6x6) near-splash.  There are 1143 exact
+tilings of the page with those pieces — 363 once mirrored and rotated
+twins are identified.  (The author's catalog unique_6x10_tilings.pdf
+predates the 6x6 and holds the original 1125/354.)
 
 This module enumerates them once (deterministically), canonicalizes
 modulo horizontal flip, vertical flip and 180° rotation, and serves them
@@ -17,7 +18,9 @@ from functools import lru_cache
 
 W, H = 6, 10
 # (w, h) in grid units -> the panel vocabulary that produces that piece
-PIECES = [(2, 2), (3, 2), (2, 3), (4, 4), (6, 4), (4, 6)]
+# (squares come in 1x/2x/3x — the 6x6 near-splash; wide/tall stop at 2x,
+# a landscape 3x would be 9 units wide and off the paper)
+PIECES = [(2, 2), (3, 2), (2, 3), (4, 4), (6, 4), (4, 6), (6, 6)]
 PIECE_PANEL = {
     (2, 2): ("square", "1x"),
     (3, 2): ("landscape", "1x"),
@@ -25,6 +28,7 @@ PIECE_PANEL = {
     (4, 4): ("square", "2x"),
     (6, 4): ("landscape", "2x"),
     (4, 6): ("portrait", "2x"),
+    (6, 6): ("square", "3x"),
 }
 
 
@@ -88,7 +92,7 @@ def _canon(tiling) -> tuple:
 
 @lru_cache(maxsize=1)
 def swatch_book() -> list[dict]:
-    """The 354 unique tilings, each as {"pieces": [(x, y, w, h)...] in
+    """The 363 unique tilings, each as {"pieces": [(x, y, w, h)...] in
     reading order, "count": n} — sorted by piece count then discovery."""
     seen = {}
     for t in _enumerate_raw():
@@ -103,8 +107,8 @@ def swatch_book() -> list[dict]:
 
 @lru_cache(maxsize=1)
 def all_tilings() -> list[dict]:
-    """EVERY exact tiling of the page — the full ~1125, including the mirror and
-    rotation TWINS the swatch book folds away.  The canonical 354 are what a
+    """EVERY exact tiling of the page — the full ~1143, including the mirror and
+    rotation TWINS the swatch book folds away.  The canonical 363 are what a
     human picker leafs through; the flow uses ALL of them, because a mirror of a
     layout is a distinct, valid page that adds visual variety at zero cost (the
     same shapes, re-arranged).  Each is {"pieces": [...reading order], "count"}."""

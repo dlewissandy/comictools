@@ -4,9 +4,9 @@ The beat chooses each panel's shape — `(aspect, size)` — and the layout serv
 the beats, not the other way round.  Given the panels in reading order, some with
 their shape LOCKED by the author, this flows them into pages where:
 
-  * every page is one of the swatch book's exact tilings (gapless, no splash —
-    tiled pages run 4..15 panels; splashes/short pages live outside, as hand
-    pages or inserts),
+  * every page is one of the swatch book's exact tilings (gapless, no full
+    splash — tiled pages run 2 or 4..15 panels; splashes/short pages live
+    outside, as hand pages or inserts),
   * a LOCKED panel keeps its exact shape at its place in reading order,
   * the UNLOCKED panels flex to whatever shapes complete the tiling, preferring
     to keep their beat-shape (the flow minimizes total flexing),
@@ -22,8 +22,8 @@ from functools import lru_cache
 
 from helpers.tilings import PIECE_PANEL, all_tilings
 
-# the six shapes a tiling piece can be — a panel shape outside this set can never
-# be honored by an exact tiling (e.g. a square 3x, which has no piece)
+# the seven shapes a tiling piece can be — a panel shape outside this set can
+# never be honored by an exact tiling
 TILE_SHAPES = frozenset(PIECE_PANEL.values())
 
 # gentle nudge toward comfortable page sizes; flexing always dominates it
@@ -35,7 +35,7 @@ _SIZE_FLEX = 0.05
 
 
 class LayoutImpossible(Exception):
-    """No exact-fill flow honors the locks (and the 4..15 page-size law).
+    """No exact-fill flow honors the locks (and the page-size law: 2 or 4..15).
 
     `panel_index` (0-based, when known) points at the offending panel so the UI
     can say 'unlock panel N, change its shape, or move it'."""
@@ -201,7 +201,7 @@ def paginate(panels: list[dict], pages: int | None = None) -> list[dict]:
     if n < lo:
         raise LayoutImpossible(
             f"{n} panel{'s' if n != 1 else ''} can't fill an exact page (a tiled page "
-            f"needs {lo}–{hi}); hand-lay this page or add panels.")
+            f"holds {lo} or 4–{hi}); hand-lay this page or add panels.")
 
     if pages is not None:
         spans = _budget_spans(panels, shapes, locks, n, lo, hi, int(pages))
@@ -245,7 +245,7 @@ def paginate(panels: list[dict], pages: int | None = None) -> list[dict]:
         raise LayoutImpossible(
             f"these panels can't be flowed into exact-fill pages — the last "
             f"{tail} panel{'s' if tail != 1 else ''} leave a remainder no page size "
-            f"(4–15) can absorb.  Unlock a panel, change a locked shape, or move a "
+            f"(2 or 4–15) can absorb.  Unlock a panel, change a locked shape, or move a "
             f"panel to the next scene.", frontier if frontier < n else None)
 
     # the DP fixed the page BREAKS; now walk them FORWARD to choose each page's

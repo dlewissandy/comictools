@@ -122,19 +122,21 @@ def test_state_write_merges_the_one_thread(tmp_path, monkeypatch):
 
 def test_swatch_book_matches_the_catalog():
     """THE LAYOUT SWATCH BOOK reproduces the author's catalog exactly:
-    1125 raw exact tilings of the 6x10 page, 354 unique modulo mirrors
-    and 180-degree rotation, every piece speaking the panel vocabulary."""
+    1143 raw exact tilings of the 6x10 page (the 6x6 near-splash included),
+    363 unique modulo mirrors and 180-degree rotation, every piece speaking
+    the panel vocabulary."""
     from helpers.tilings import swatch_book, swatches_for, PIECE_PANEL, _enumerate_raw
-    assert len(_enumerate_raw()) == 1125
+    assert len(_enumerate_raw()) == 1143
     book = swatch_book()
-    assert len(book) == 354
+    assert len(book) == 363
     for entry in book:
         area = sum(w * h for _x, _y, w, h in entry["pieces"])
         assert area == 60, "every swatch fills the page exactly"
         for _x, _y, w, h in entry["pieces"]:
             assert (w, h) in PIECE_PANEL, "every piece speaks panel vocabulary"
     assert len(swatches_for(15)) == 1      # the all-squares page
-    assert swatches_for(3) == []           # no exact fill below four panels
+    assert swatches_for(3) == []           # three panels never tile exactly
+    assert len(swatches_for(2)) == 1       # the 6x6-over-6x4 near-splash page
 
 
 def test_clear_acetate_apply_keeps_transparency(tmp_path, monkeypatch):
@@ -288,9 +290,9 @@ def test_swatch_variants_show_every_distinct_twin():
     180° twins each a real choice — grouped so a family sits together."""
     from helpers.tilings import variants_for, swatches_for, all_tilings, _canon
     assert len(variants_for(15)) == 1, "the all-squares page has no distinct twin"
-    assert len(variants_for(4)) == 7 and len(swatches_for(4)) == 3, \
+    assert len(variants_for(4)) == 11 and len(swatches_for(4)) == 4, \
         "asymmetric families contribute every twin"
-    assert sum(len(variants_for(c)) for c in range(4, 16)) == len(all_tilings())
+    assert sum(len(variants_for(c)) for c in range(2, 16)) == len(all_tilings())
     fams = [_canon(tuple(tuple(p) for p in e["pieces"])) for e in variants_for(8)]
     seen, blocks = set(), 0
     for f in fams:
