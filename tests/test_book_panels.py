@@ -181,3 +181,16 @@ def test_layout_button_rides_the_script_not_the_masthead():
     foot = src[src.index("def story_sheet"):src.index("def save_insert_description")]
     assert "dashboard_customize" in foot and "open_layout_feel()" in foot, \
         "every script sheet carries the layout button"
+
+
+def test_gui_verbs_send_directly_never_click_the_button():
+    """post_user_message must call send() itself: mid-turn the Send button
+    is DISABLED and a server-side click dies in the DOM — the wardrobe-drop
+    'nothing happened' bug.  send() queues mid-turn messages, so the direct
+    path is the one that always lands."""
+    src = open("gui/messaging.py").read()
+    assert "run_method('click')" not in src, "never click the (possibly disabled) button"
+    import inspect
+    import gui.messaging as gm
+    body = inspect.getsource(gm.post_user_message)
+    assert "send(state)" in body and "create_task" in body

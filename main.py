@@ -1221,6 +1221,21 @@ def build_page(selection_override: list[SelectionItem] | None = None):
     from gui.issue import handle_panel_plate_drop
     ui.on('panel_plate_drop', lambda e: handle_panel_plate_drop(state, e.args))
 
+    def _drop_refused(e):
+        # A REFUSED DROP SPEAKS: the JS caught something a drop zone can't
+        # use — say what was needed instead of doing nothing
+        why = (e.args or {}).get('why')
+        if why == 'link':
+            msg = ("That was a LINK, not a file — an image dragged straight off "
+                   "a web page doesn't carry the picture.  Save it first and "
+                   "drop the file, or copy the image and paste it here.")
+        elif why == 'not-image':
+            msg = "That file isn't an image — drop a PNG or JPG."
+        else:
+            msg = "Nothing usable rode that drop — drag an image file in."
+        ui.notify(msg, type='warning', timeout=6000)
+    ui.on('drop_refused', _drop_refused)
+
     def _board_tick():
         # the chip reads the ON-DISK docket, so every window sees the work
         # in flight — not just the one that started it

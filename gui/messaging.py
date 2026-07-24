@@ -3,12 +3,17 @@ from gui.state import APPState
 from nicegui import ui
 from gui.avatars import comic_chat_message
 
-def post_user_message(state:APPState, message: str):
-    logger.debug(str)
-    user_input = state.user_input
-    send_button = state.send_button
-    user_input.value = message
-    send_button.run_method('click')
+def post_user_message(state: APPState, message: str):
+    """A GUI verb speaks through the conversation.  Send DIRECTLY — never by
+    clicking the Send button: mid-turn that button is DISABLED and the DOM
+    swallows the click, so the drop/chip's message would die silently in
+    the input box.  send() itself queues mid-turn messages ('Queued — the
+    moment this reply lands'), which is exactly the behavior a verb needs."""
+    import asyncio
+    logger.debug(f"post_user_message: {message[:120]}")
+    state.user_input.value = message
+    from messaging import send
+    asyncio.create_task(send(state))
     
 def new_item_messager(state: APPState, caption: str, message: str, caption_size: int = 2):
     from gui.elements import caption_action, CrudButtonKind

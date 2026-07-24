@@ -413,10 +413,13 @@ def compose_look_dialog(state: APPState, series_id: str, character_id: str):
             if chosen_props:
                 wearing.append("carrying " + ", ".join(
                     f"'{prop_opts[p]}' (prop_id: {p})" for p in chosen_props))
-            wearing_txt = " ".join(wearing) or "in a new look"
+            wearing_txt = " ".join(wearing) or \
+                "keeping the base look's own clothes (no outfit)"
             props_arg = (f"  Call compose_character_variant with character_id={character_id}, "
-                         f"name='{name}', outfit_id='{outfit_id}', "
-                         f"prop_ids={chosen_props}, then render its reference sheet.")
+                         f"name='{name}', "
+                         + (f"outfit_id='{outfit_id}', " if outfit_id else
+                            f"NO outfit_id (empty means keep the base clothes), ")
+                         + f"prop_ids={chosen_props}, then render its reference sheet.")
             post_user_message(state,
                 f"Compose a new look named '{name}' for {character.name if character else character_id}, "
                 f"{wearing_txt}.  Build it from the base look as the reference, dressed in the "

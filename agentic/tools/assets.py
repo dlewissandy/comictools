@@ -342,8 +342,9 @@ def swap_variant_outfit(wrapper: RunContextWrapper[APPState], series_id: str,
         "character_id": character_id, "variant_id": variant_id})
     if variant is None:
         return f"Variant '{variant_id}' of '{character_id}' not found."
-    outfit = storage.read_object(Outfit, {"series_id": series_id, "outfit_id": outfit_id})
-    if outfit is None:
+    outfit = (storage.read_object(Outfit, {"series_id": series_id, "outfit_id": outfit_id})
+              if outfit_id else None)
+    if outfit_id and outfit is None:
         return f"Outfit '{outfit_id}' not found in series '{series_id}' (create_outfit, or import it)."
     variant.outfit_id = outfit.outfit_id
     variant.attire = outfit.description
@@ -362,7 +363,7 @@ def compose_character_variant(wrapper: RunContextWrapper[APPState],
         series_id: str,
         character_id: str,
         name: str,
-        outfit_id: str,
+        outfit_id: str = "",
         prop_ids: list[str] = [],
         base_variant_id: str = "base",
         description: str = "",
@@ -379,7 +380,8 @@ def compose_character_variant(wrapper: RunContextWrapper[APPState],
         character_id: The character to compose a variant for.
         name: The variant's name, e.g. 'gnome disguise', 'Sunday best'.
         outfit_id: The Outfit asset this variant wears (create_outfit first if
-            it doesn't exist).
+            it doesn't exist).  Empty/omitted means KEEP THE BASE LOOK'S
+            CLOTHES — the look changes pose/props/state, not wardrobe.
         prop_ids: Prop assets the variant carries.
         base_variant_id: The variant to inherit identity from (default 'base').
         description: Optional 1-2 sentences on what this look represents.
@@ -410,8 +412,9 @@ def compose_character_variant(wrapper: RunContextWrapper[APPState],
         return (f"Base variant '{base_variant_id}' of '{character_id}' not found — "
                 f"the character's looks are: {have}.  Pass one as base_variant_id, "
                 f"or create the base look first.")
-    outfit = storage.read_object(Outfit, {"series_id": series_id, "outfit_id": outfit_id})
-    if outfit is None:
+    outfit = (storage.read_object(Outfit, {"series_id": series_id, "outfit_id": outfit_id})
+              if outfit_id else None)
+    if outfit_id and outfit is None:
         return f"Outfit '{outfit_id}' not found in series '{series_id}' (create_outfit, or import it)."
     missing_props = [p for p in prop_ids if storage.read_object(PropAsset, {"series_id": series_id, "prop_id": p}) is None]
     if missing_props:
@@ -422,12 +425,14 @@ def compose_character_variant(wrapper: RunContextWrapper[APPState],
         series_id=series_id,
         character_id=character_id,
         name=name,
-        description=description or f"{base.description}  Wearing: {outfit.name}.",
+        description=description or (f"{base.description}  Wearing: {outfit.name}."
+                                    if outfit else base.description),
         race=base.race, gender=base.gender, age=base.age, height=base.height,
         appearance=base.appearance, behavior=base.behavior,
-        attire=outfit.description,
+        # no outfit chosen = the base look's own clothes, verbatim
+        attire=(outfit.description if outfit else base.attire),
         images={},
-        outfit_id=outfit_id,
+        outfit_id=outfit_id or None,
         prop_ids=prop_ids,
     )
     result = creator(wrapper=wrapper, obj=variant, overwrite=True)
@@ -436,7 +441,8 @@ def compose_character_variant(wrapper: RunContextWrapper[APPState],
     state.is_dirty = True
     props_note = f", carrying {', '.join(prop_ids)}" if prop_ids else ""
     return (f"Composed variant '{name}' of {character_id}: base '{base_variant_id}' identity + "
-            f"outfit '{outfit.name}'{props_note}.  Render its reference sheet with "
+            + (f"outfit '{outfit.name}'" if outfit else "the base look's own clothes")
+            + f"{props_note}.  Render its reference sheet with "
             f"create_styled_image_for_character_variant.")
 
 

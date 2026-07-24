@@ -613,8 +613,24 @@ if (!window._roughDragInit) {
     const face = dropFaceFor(e.target);
     if (face) face.classList.remove('drop-ready');
   });
+  // A REFUSED DROP SPEAKS: dragging a link (an image off a web page) or a
+  // non-image file onto a drop zone must never die silently — the studio
+  // says what it needed, and the browser never navigates away
+  const refuseDrop = (e, what) => {
+    e.preventDefault();
+    e.stopPropagation();
+    document.querySelectorAll('.drop-ready').forEach(z => z.classList.remove('drop-ready'));
+    const dt = e.dataTransfer;
+    const why = (dt && dt.files && dt.files.length) ? 'not-image'
+      : (dt && [...(dt.types || [])].some(t => t === 'text/uri-list' || t === 'text/html'))
+      ? 'link' : 'empty';
+    emitEvent('drop_refused', {what: what || 'image', why});
+  };
   document.addEventListener('drop', (e) => {
-    if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) return;
+    if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) {
+      if (uploaderFor(e.target)) refuseDrop(e, 'upload');
+      return;
+    }
     e.preventDefault();
     document.querySelectorAll('.drop-ready').forEach(z => z.classList.remove('drop-ready'));
     const zone = uploaderFor(e.target);
@@ -661,7 +677,10 @@ if (!window._roughDragInit) {
     if (!zone) return;
     zone.classList.remove('drop-ready');
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f || !(f.type||'').startsWith('image/')) return;
+    if (!f || !(f.type||'').startsWith('image/')) {
+      refuseDrop(e, 'panel');
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const r = new FileReader();
@@ -698,7 +717,10 @@ if (!window._roughDragInit) {
     if (!zone) return;
     zone.classList.remove('drop-ready');
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f) return;
+    if (!f || !(f.type || '').startsWith('image/')) {
+      refuseDrop(e, zone.dataset.kind || 'image');
+      return;
+    }
     e.preventDefault();
     emitAssetDrop(zone, f);
   }, true);
