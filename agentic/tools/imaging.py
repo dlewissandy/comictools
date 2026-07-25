@@ -2774,7 +2774,12 @@ flatten everything to the single style below so nothing looks pasted in from ano
     note = ""
     if missing:
         note = "  NOTE: rendered without: " + "; ".join(missing) + ".  Generate those references and re-render for better consistency."
-    return f"Panel {panel.panel_number} rendered: {locator}.{note}"
+    # THE RENDER CONFESSES ITS REFERENCES: every image that steered this
+    # ink, named in the receipt — contamination hunts start from the truth
+    refs_line = ("  References: "
+                 + ", ".join(os.path.basename(r) for r in reference_images)
+                 + "." if reference_images else "")
+    return f"Panel {panel.panel_number} rendered: {locator}.{note}{refs_line}"
 
 
 @function_tool
