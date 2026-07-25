@@ -51,6 +51,9 @@ def init_logger():
     import sys as _sys
     if 'pytest' not in _sys.modules:
         logger.add("app.log", rotation="10 MB", level="DEBUG", backtrace=True, diagnose=True)
+    # the stamp lands IN the log the author reads (the import-time line
+    # fired before this sink existed and vanished)
+    logger.info(f"Comic Studio build {BUILD_STAMP}")
 
 
 def _build_stamp() -> str:
