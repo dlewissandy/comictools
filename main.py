@@ -907,6 +907,9 @@ def build_page(selection_override: list[SelectionItem] | None = None):
      )
 
     state.resume_selection = resume_selection
+    # the newest page's state, reachable for tests and diagnosis
+    global last_state
+    last_state = state
 
     # STYLES MOVED INTO THE HOUSE: legacy '/styles…' threads re-key to the
     # canonical trail (bare style ids are ambiguous across houses by design —

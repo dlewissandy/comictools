@@ -1178,3 +1178,37 @@ async def test_gui_verbs_send_from_worker_threads_too(user: User, monkeypatch) -
         await asyncio.sleep(0.1)
     assert sent == ["I would like to edit the Description"], \
         "the verb reached send() from the worker thread"
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_real_send_survives_the_worker_thread(user: User, monkeypatch) -> None:
+    """The REAL send(), entered the way a sync GUI verb enters it (from the
+    executor) — it must run to completion, not die in an unread Future.
+    Only the LLM layer is stubbed."""
+    main.LocalStorage = _TmpStorage
+    import messaging as _messaging
+
+    async def _fake_events(state, messages, response_markdown, work, refresh_work):
+        response_markdown.content = "ok"
+        return messages + [{"role": "assistant", "content": "ok"}]
+    monkeypatch.setattr(_messaging, "handle_agent_events", _fake_events)
+
+    json.dump({"selection": [{"name": "Series", "id": None, "kind": "all-series"}],
+               "messages": [], "dark_mode": False}, open(gui_state.STATE_FILEPATH, "w"))
+    await user.open("/")
+    await user.should_see(marker="conversation")
+    st = main.last_state
+    assert st is not None, "the page exposed its state"
+
+    from gui.messaging import post_user_message
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, lambda: post_user_message(st, "compose a look"))
+    ok = False
+    for _ in range(80):
+        thr = getattr(st, 'agent_thread', None) or []
+        if thr and thr[-1].get("content") == "ok" and not getattr(st, '_sending', False):
+            ok = True
+            break
+        await asyncio.sleep(0.1)
+    assert ok, "the real send completed from the worker thread"

@@ -18,8 +18,31 @@ def post_user_message(state: APPState, message: str):
     logger.debug(f"post_user_message: {message[:120]}")
     state.user_input.value = message
     from messaging import send
+
+    async def _sent():
+        # A NEW TASK HAS NO SLOT: NiceGUI parents UI per task, and send()
+        # speaks UI (ticker, balloons, notifies) — enter the conversation
+        # box's own slot so the verb's turn has a home ('the slot stack
+        # for this task is empty' was the whole hang)
+        with state.user_input.parent_slot:
+            await send(state)
+
+    def _confess(fut):
+        # a fire-and-forget send must never die silently — the 'creating a
+        # look hangs' bug was an exception vanishing into an unread Future
+        try:
+            exc = fut.exception()
+        except (asyncio.CancelledError, Exception):
+            return
+        if exc:
+            logger.opt(exception=exc).error("GUI verb send FAILED")
+            try:
+                ui.notify(f"That didn't take — {str(exc)[:160]}", type='negative')
+            except Exception:
+                pass
     try:
-        asyncio.get_running_loop().create_task(send(state))
+        asyncio.get_running_loop().create_task(_sent()) \
+            .add_done_callback(_confess)
     except RuntimeError:
         from nicegui import core
         loop = getattr(core, 'loop', None)
@@ -27,7 +50,8 @@ def post_user_message(state: APPState, message: str):
             logger.error("post_user_message: no event loop — the message "
                          "stays in the input box; press Send")
             return
-        asyncio.run_coroutine_threadsafe(send(state), loop)
+        asyncio.run_coroutine_threadsafe(_sent(), loop) \
+            .add_done_callback(_confess)
     
 def new_item_messager(state: APPState, caption: str, message: str, caption_size: int = 2):
     from gui.elements import caption_action, CrudButtonKind
