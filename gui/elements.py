@@ -652,11 +652,52 @@ def view_attributes(state: APPState, caption: str, attributes: list[Attribute], 
                     attr_name = attr["caption"]
                     value = attr.get("get_value")()
                     if individual_icons:
-                        # the pencil edits THIS attribute — bound per row, not
-                        # the section caption with a stray 'date' bolted on
-                        ui.button(icon='edit').props('flat round dense size=xs') \
-                            .tooltip(f'Rewrite {attr_name} with the coauthor') \
-                            .on('click', lambda _, n=attr_name: post_user_message(state, f"I would like to edit the {n}."))
+                        # the pencil edits THIS attribute.  With a setter the
+                        # CONVERSATION IS THE MODAL: the words prefill the box,
+                        # Enter saves DIRECTLY — no billed agent round-trip for
+                        # rewriting a field (the 90-second 'hung' pencil bug).
+                        # Without a setter it falls back to asking the Editor.
+                        _setter0 = attr.get("set_value")
+                        if _setter0 is not None:
+                            def _direct_pencil(n=attr_name, g=attr["get_value"],
+                                               st=_setter0):
+                                prefix = f"{n}: "
+                                cur = str(g() or '')
+                                state.user_input.value = prefix + cur
+                                if len(cur) > 400:
+                                    state.user_input.classes('input-tall')
+
+                                def _save(text, n=n, st=st):
+                                    if text is None:
+                                        ui.notify(f'{n} unchanged — write the words '
+                                                  f'after the prompt to rewrite it.',
+                                                  type='info')
+                                        return
+                                    try:
+                                        st(text)
+                                    except Exception as e:
+                                        ui.notify(f"Couldn't set {n}: {e}",
+                                                  type='warning')
+                                        return
+                                    from gui.thread import thread_aside
+                                    thread_aside(state, f"✏️ rewrote **{n}**")
+                                    state.refresh_details()
+                                state._input_intercept = (prefix, _save, None)
+                                try:
+                                    state.user_input.run_method('focus')
+                                except Exception:
+                                    pass
+                                ui.notify('Enter saves; Shift+Enter for a new line; '
+                                          'clear the line to change the subject.',
+                                          type='info', position='bottom', timeout=4000)
+                            ui.button(icon='edit').props('flat round dense size=xs') \
+                                .tooltip(f'Edit {attr_name} — Enter saves directly') \
+                                .on('click', lambda _, f=_direct_pencil: f())
+                        else:
+                            ui.button(icon='edit').props('flat round dense size=xs') \
+                                .tooltip(f'Rewrite {attr_name} with the coauthor') \
+                                .on('click', lambda _, n=attr_name: post_user_message(
+                                    state, f"I would like to edit the {n}."))
                     header(attr_name,4)
                     value = attr.get("get_value")()
                     if value is None:

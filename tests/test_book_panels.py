@@ -277,3 +277,17 @@ def test_mood_is_subordinated_to_the_rough(storage, mock_imaging, tmp_path):
     assert "carnival glow" not in prompt and "lantern" not in prompt.lower(), \
         "the mood's nouns never reach a roughed render"
     assert "Mood:" not in prompt, "the rough IS the mood"
+
+
+def test_look_pencils_save_directly_never_hire_the_editor():
+    """'What sets this look apart' and its siblings carry set_value — the
+    pencil prefills the conversation box and Enter saves DIRECTLY (the
+    90-second silent agent round-trip is retired for field rewrites)."""
+    src = open("gui/variant.py").read()
+    assert "set_value=_set_field('description')" in src
+    assert "set_value=_set_field('attire')" in src
+    el = open("gui/elements.py").read()
+    i = el.index("_setter0 = attr.get(\"set_value\")")
+    block = el[i:i + 1600]
+    assert "_input_intercept" in block, "with a setter, the conversation is the modal"
+    assert "post_user_message" not in block, "…and no agent is hired for it"

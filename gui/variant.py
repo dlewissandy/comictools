@@ -251,26 +251,40 @@ def view_character_variant(state:APPState):
                         else:
                             ui.label(str(val or '—')).classes('text-sm')
 
+        def _set_field(field):
+            # THE PENCIL WRITES DIRECTLY: fresh read, one field, saved —
+            # no agent round-trip for rewriting the author's own words
+            def go(text, field=field):
+                fresh = storage.read_object(CharacterVariant, variant.primary_key) or variant
+                setattr(fresh, field, text)
+                storage.update_object(fresh)
+            return go
+
         _look_attrs = [Attribute(caption="What sets this look apart",
-                                 get_value=lambda: variant.description, markdown=True)]
+                                 get_value=lambda: variant.description, markdown=True,
+                                 set_value=_set_field('description'))]
         if not variant.outfit_id:
             # a dressed look wears its OUTFIT's description; only an
             # outfit-less look edits attire directly here
             _look_attrs.append(Attribute(caption="Attire", get_value=lambda: variant.attire,
-                                         markdown=True))
+                                         markdown=True, set_value=_set_field('attire')))
         if is_base:
             _look_attrs = [Attribute(caption="General Description", get_value=lambda: variant.description,
-                                     markdown=True),
-                           Attribute(caption="Race", get_value=lambda: variant.race),
-                           Attribute(caption="Gender", get_value=lambda: variant.gender),
-                           Attribute(caption="Age", get_value=lambda: variant.age),
-                           Attribute(caption="Height", get_value=lambda: variant.height),
+                                     markdown=True, set_value=_set_field('description')),
+                           Attribute(caption="Race", get_value=lambda: variant.race,
+                                     set_value=_set_field('race')),
+                           Attribute(caption="Gender", get_value=lambda: variant.gender,
+                                     set_value=_set_field('gender')),
+                           Attribute(caption="Age", get_value=lambda: variant.age,
+                                     set_value=_set_field('age')),
+                           Attribute(caption="Height", get_value=lambda: variant.height,
+                                     set_value=_set_field('height')),
                            Attribute(caption="Physical Appearance", get_value=lambda: variant.appearance,
-                                     markdown=True),
+                                     markdown=True, set_value=_set_field('appearance')),
                            Attribute(caption="Attire", get_value=lambda: variant.attire,
-                                     markdown=True),
+                                     markdown=True, set_value=_set_field('attire')),
                            Attribute(caption="Behavior", get_value=lambda: variant.behavior,
-                                     markdown=True)]
+                                     markdown=True, set_value=_set_field('behavior'))]
 
         with view_attributes(state, caption=("The identity" if is_base else "This look"),
                              attributes=_look_attrs,
