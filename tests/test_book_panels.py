@@ -153,27 +153,17 @@ def test_dropped_non_image_changes_nothing(storage):
     assert notes and "doesn't read as an image" in notes[0]
 
 
-def test_plate_drop_event_reaches_the_panel(storage, monkeypatch):
-    """The wire from the book: a panel_plate_drop event (the JS emits it
-    when art lands on a placeholder tile) dresses that exact panel."""
-    import base64
-    import gui.issue as gi
-    _sync_board(monkeypatch, name="Gate Banners Rise")
-    sc, bare = _bare_panel(storage)
-    buf = BytesIO()
-    Image.new("RGB", (700, 1200), (20, 20, 60)).save(buf, "PNG")   # tall
-    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-    state = SimpleNamespace(is_dirty=False, storage=storage,
-                            refresh_details=lambda: None)
-    gi.handle_panel_plate_drop(state, {
-        "series": WL, "issue": CARN, "scene": sc.scene_id,
-        "panel": bare.panel_id, "name": "gate-banners.png",
-        "mime": "image/png", "data": data_url})
-    fresh = storage.read_object(Panel, bare.primary_key)
-    assert fresh.name == "Gate Banners Rise"
-    assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked
-    assert (fresh.figure_images or {}).get('background/plate')
-
+def test_bare_tiles_ride_the_one_drop_path(storage):
+    """THE ONE DROP PATH: a bare tile hosts a REAL uploader (the same
+    native machinery as every drop target) wired to dress_panel_from_image
+    — no custom drop events anywhere in the app."""
+    src = open("gui/issue.py").read()
+    bare = src[src.index("if bare:"):src.index("if bare:") + 900]
+    assert "ui.upload(" in bare and "dress_panel_from_image" in bare
+    for f in ("gui/issue.py", "gui/create_asset.py", "gui/light_table.py", "main.py"):
+        body = open(f).read()
+        assert "panel_plate_drop" not in body, f"{f}: custom drop event survives"
+        assert "emitAssetDrop" not in body, f"{f}: custom drop pipeline survives"
 
 def test_layout_button_rides_the_cards_like_panels():
     """The layout button on scene and story cards is the SAME control the

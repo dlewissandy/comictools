@@ -156,41 +156,6 @@ def dress_panel_from_image(state, storage, series_id, issue_id, scene_id,
     return fresh
 
 
-def handle_panel_plate_drop(state, args: dict):
-    """An image dropped on a PLACEHOLDER TILE in the open book — the bare
-    panel dresses itself from the picture.  Runs on the server via ui.on."""
-    import base64
-    from io import BytesIO
-    from types import SimpleNamespace
-    from loguru import logger
-    try:
-        data_url = (args or {}).get('data') or ''
-        if ',' not in data_url:
-            return
-        raw = base64.b64decode(data_url.split(',', 1)[1])
-        series_id = args.get('series')
-        # RESOLVE THE HOUSE: under mount-all the series lives in a house —
-        # the root storage doesn't see it
-        from schema import Series
-        from gui.routes import _storage_holding
-        from storage import registry as _reg
-        st = _storage_holding(state.storage, Series, {"series_id": series_id},
-                              house_of=_reg.house_of_series, key=series_id)
-
-        def note(text):
-            from gui.light_table import table_receipt
-            table_receipt(state, text, bench='the open book')
-        ev = SimpleNamespace(name=args.get('name') or 'dropped.png',
-                             content=BytesIO(raw),
-                             type=(args.get('mime') or 'image/png'))
-        dress_panel_from_image(state, st, series_id, args.get('issue'),
-                               args.get('scene'), args.get('panel'), ev,
-                               note=note)
-        state.refresh_details()
-    except Exception as ex:
-        logger.error(f"panel plate drop failed: {ex}")
-
-
 def view_issue(state: APPState):
     selection = state.selection
     storage = state.storage
@@ -520,10 +485,19 @@ def view_issue(state: APPState):
                 and not (p.image and os.path.exists(p.image)))
         if bare:
             t.classes('panel-drop-zone')
-            t._props['data-series'] = series_id
-            t._props['data-issue'] = issue_id
-            t._props['data-scene'] = scene_id
-            t._props['data-panel'] = panel_id
+
+            def _take_drop(ev, s=scene_id, pid=panel_id):
+                dress_panel_from_image(state, storage, series_id, issue_id,
+                                       s, pid, ev, note=receipt)
+                state.refresh_details()
+            with t:
+                # THE ONE DROP PATH: a real uploader, like every drop target
+                # — invisible, click-transparent (the tile still opens its
+                # board); the page forwarder hands drops to its input
+                ui.upload(on_upload=_take_drop, auto_upload=True, max_files=1) \
+                    .props('accept="image/*"') \
+                    .classes('absolute inset-0 opacity-0') \
+                    .style('pointer-events: none; z-index: 1;')
 
         def _beat_text():
             with ui.element('div').classes('tile-beat' + (' tile-beat--capped' if cap_scene else '')):

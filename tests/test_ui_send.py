@@ -1094,7 +1094,7 @@ async def test_asset_drop_reaches_send_end_to_end(user: User, monkeypatch) -> No
 
     buf = BytesIO(); _Img.new("RGB", (8, 8), (9, 9, 9)).save(buf, "PNG")
     data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-    from gui.create_asset import handle_asset_drop
+    from gui.create_asset import handle_asset_upload
     state = main.app_state if hasattr(main, 'app_state') else None
     # the page's own state rides the client — find it via the input element
     states = [e for e in user.client.elements.values()
@@ -1106,9 +1106,10 @@ async def test_asset_drop_reaches_send_end_to_end(user: User, monkeypatch) -> No
     st = SimpleNamespace(storage=_TmpStorage(), user_input=states[0],
                          is_dirty=False, refresh_details=lambda: None,
                          selection=[])
-    handle_asset_drop(st, {"kind": "outfit", "series": "wonders-of-the-witchlight",
-                           "character": "", "name": "smoke-cloak.png",
-                           "data": data_url})
+    buf.seek(0)
+    handle_asset_upload(st, "outfit", "wonders-of-the-witchlight",
+                        SimpleNamespace(content=buf, name="smoke-cloak.png",
+                                        type="image/png"))
     for _ in range(50):
         if sent:
             break

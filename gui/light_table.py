@@ -590,7 +590,7 @@ if (!window._roughDragInit) {
     if (!target || !target.closest) return null;
     let zone = target.closest('.q-uploader');
     if (zone) return zone;
-    const host = target.closest('.q-card, .mosaic-card, .create-drop, .table-drop-zone, .insert-drop-sheet');
+    const host = target.closest('.q-card, .mosaic-card, .create-drop, .table-drop-zone, .insert-drop-sheet, .panel-drop-zone, .drop-card');
     return host ? host.querySelector('.q-uploader') : null;
   };
   // the visible outline goes on the element the user sees: the uploader
@@ -626,14 +626,30 @@ if (!window._roughDragInit) {
       ? 'link' : 'empty';
     emitEvent('drop_refused', {what: what || 'image', why});
   };
-  // EVERY FILE DRAG IS WELCOME EVERYWHERE: without a blanket dragover
-  // preventDefault the browser forbids drops over most of the page (and
-  // navigates away on a mistimed release) — accept the drag globally,
-  // then route or refuse the DROP loudly.
-  document.addEventListener('dragover', (e) => {
-    if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) {
-      e.preventDefault();
+  // EVERY FILE DRAG IS WELCOME EVERYWHERE: without a blanket preventDefault
+  // on BOTH dragenter and dragover (engines differ on which they demand),
+  // the browser forbids drops over most of the page and NAVIGATES to the
+  // file on release — accept the drag globally, then route or refuse the
+  // DROP loudly.  The first dragenter also traces to the server, so the
+  // author's log proves whether their tab's drag machinery is alive.
+  const isFileDrag = (e) => {
+    try {
+      return e.dataTransfer && Array.prototype.includes.call(
+        e.dataTransfer.types || [], 'Files');
+    } catch (_err) { return false; }
+  };
+  let _dragTraced = 0;
+  document.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    const now = Date.now();
+    if (now - _dragTraced > 3000) {
+      _dragTraced = now;
+      try { emitEvent('drop_trace', {phase: 'enter', ua: navigator.userAgent.slice(0, 60)}); } catch (_err) {}
     }
+  });
+  document.addEventListener('dragover', (e) => {
+    if (isFileDrag(e)) e.preventDefault();
   });
   document.addEventListener('drop', (e) => {
     if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) {
@@ -646,10 +662,7 @@ if (!window._roughDragInit) {
     if (!zone) {
       // A MISSED DROP SPEAKS: files released outside every drop target
       // used to vanish silently — indistinguishable from a broken app
-      if (!(e.target.closest && (e.target.closest('.create-drop-zone')
-                                 || e.target.closest('.panel-drop-zone')))) {
-        emitEvent('drop_refused', {what: 'page', why: 'missed'});
-      }
+      emitEvent('drop_refused', {what: 'page', why: 'missed'});
       return;
     }
     const input = zone.querySelector('input[type=file]');
@@ -678,85 +691,12 @@ if (!window._roughDragInit) {
     }
   });
 
-  // A PLACEHOLDER PANEL TAKES ART DIRECTLY: drop an image on a bare tile
-  // in the open book and the panel dresses itself from the picture —
-  // plate laid, frame locked to the image's own shape
-  document.addEventListener('dragover', (e) => {
-    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
-    if (zone && e.dataTransfer) { e.preventDefault(); zone.classList.add('drop-ready'); }
-  });
-  document.addEventListener('dragleave', (e) => {
-    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
-    if (zone) zone.classList.remove('drop-ready');
-  });
-  document.addEventListener('drop', (e) => {
-    const zone = e.target.closest && e.target.closest('.panel-drop-zone');
-    if (!zone) return;
-    zone.classList.remove('drop-ready');
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f || !(f.type||'').startsWith('image/')) {
-      refuseDrop(e, 'panel');
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    const r = new FileReader();
-    r.onload = () => emitEvent('panel_plate_drop', {
-      series: zone.dataset.series, issue: zone.dataset.issue,
-      scene: zone.dataset.scene, panel: zone.dataset.panel,
-      name: f.name || '', mime: f.type, data: r.result});
-    r.readAsDataURL(f);
-  }, true);
-
-  // ROBUST DROP-TO-CREATE: a create card (.create-drop-zone) reads its
-  // dropped/browsed image with a FileReader and EMITS it — the proven path
-  // the clipboard paste uses — because the q-uploader overlay never
-  // delivered files (no click, no drop) in this app.
-  const emitAssetDrop = (zone, file) => {
-    if (!file || !(file.type||'').startsWith('image/')) return;
-    const r = new FileReader();
-    r.onload = () => emitEvent('asset_drop', {
-      kind: zone.dataset.kind, series: zone.dataset.series,
-      character: zone.dataset.character || '', variant: zone.dataset.variant || '',
-      name: file.name, data: r.result});
-    r.readAsDataURL(file);
-  };
-  document.addEventListener('dragover', (e) => {
-    const zone = e.target.closest && e.target.closest('.create-drop-zone');
-    if (zone && e.dataTransfer) { e.preventDefault(); zone.classList.add('drop-ready'); }
-  });
-  document.addEventListener('dragleave', (e) => {
-    const zone = e.target.closest && e.target.closest('.create-drop-zone');
-    if (zone) zone.classList.remove('drop-ready');
-  });
-  document.addEventListener('drop', (e) => {
-    const zone = e.target.closest && e.target.closest('.create-drop-zone');
-    if (!zone) return;
-    zone.classList.remove('drop-ready');
-    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (!f || !(f.type || '').startsWith('image/')) {
-      refuseDrop(e, zone.dataset.kind || 'image');
-      return;
-    }
-    e.preventDefault();
-    emitAssetDrop(zone, f);
-  }, true);
   document.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('.caption-btn, .create-caption-btn, button')) return;
-    const zone = e.target.closest && e.target.closest('.create-drop-zone');
-    if (zone) { const inp = zone.querySelector('.create-drop-input'); if (inp) inp.click(); return; }
     // a q-uploader only browses from its own tiny header button — clicking
     // anywhere on a drop card or the table's drop row must open the picker
     const drop = e.target.closest && e.target.closest('.drop-card, .table-drop-zone');
     if (drop) { const inp = drop.querySelector('.q-uploader input[type=file]'); if (inp) inp.click(); }
-  });
-  document.addEventListener('change', (e) => {
-    const inp = e.target;
-    if (inp && inp.classList && inp.classList.contains('create-drop-input') && inp.files && inp.files[0]) {
-      const zone = inp.closest('.create-drop-zone');
-      if (zone) emitAssetDrop(zone, inp.files[0]);
-      inp.value = '';
-    }
   });
 
   // double-click a balloon or caption: edit the words IN PLACE

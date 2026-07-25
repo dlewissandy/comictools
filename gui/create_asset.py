@@ -435,59 +435,56 @@ def compose_look_dialog(state: APPState, series_id: str, character_id: str):
 
 
 # ---------------------------------------------------------------------------
-# ROBUST DROP-TO-CREATE: the q-uploader overlay never delivered files (no
-# click, no drop).  These cards read the dropped/browsed image with a
-# FileReader and emit a NiceGUI event — the same proven path the clipboard
-# paste uses — so a drop ALWAYS lands.
+# THE ONE DROP PATH: every create card is a REAL uploader — the same native
+# drag machinery the light table's takes use (Quasar handles the drag
+# negotiation; the page-level forwarder routes near-miss drops into the
+# input).  No custom events, no FileReader pipeline, one entry.
 # ---------------------------------------------------------------------------
 def create_drop_card(state: APPState, series_id: str, kind: str, label: str,
                      character_id: str = None, variant_id: str = None, packer=None,
                      variants=None, overlap_caption=None):
-    """A create card that reliably accepts a dropped/browsed image.  `kind`
-    is character/setting/prop/outfit, or 'look' on a character page."""
+    """A create card on the conserved drop path.  `kind` is
+    character/setting/prop/outfit, 'look' on a character page, or
+    'exemplar' on a look."""
     import contextlib
     from gui.elements import TAILWIND_CARD
     cell = (packer.place_cell(variants or [(3, 2)], fudge=True, max_w=6)
             if packer is not None else contextlib.nullcontext())
     with cell:
-        card = ui.card().classes(TAILWIND_CARD + ' relative create-drop-zone cursor-pointer')
+        card = ui.card().classes(TAILWIND_CARD + ' relative drop-card cursor-pointer')
         if packer is not None:
             card.classes('mosaic-card')
         card.classes('overflow-visible' if overlap_caption is not None else 'overflow-hidden')
-        # the data the JS emits back with the file
-        card._props['data-kind'] = kind
-        card._props['data-series'] = series_id
-        if character_id:
-            card._props['data-character'] = character_id
-        if variant_id:
-            card._props['data-variant'] = variant_id
         with card:
             if overlap_caption is not None:
                 with ui.element('div').classes('panel-caption').style('z-index: 20;'):
                     overlap_caption()
-            # a hidden native input for click-to-browse (FileReader path)
-            ui.html(f'<input type="file" accept="image/*" class="create-drop-input" '
-                    f'style="display:none">')
+            ui.upload(on_upload=lambda ev, k=kind, s=series_id, c=character_id,
+                      v=variant_id: handle_asset_upload(state, k, s, ev,
+                                                        character_id=c,
+                                                        variant_id=v),
+                      auto_upload=True, max_files=1) \
+                .props('accept="image/*"') \
+                .classes('absolute inset-0 opacity-0 cursor-pointer z-10')
             with ui.row().classes('absolute inset-0 flex items-center justify-center z-0'):
                 ui.label(label).classes('text-lg text-gray-600 text-center') \
                     .style('padding: 0 12px; pointer-events: none;')
     return card
 
 
-def handle_asset_drop(state: APPState, args: dict):
-    """A file was dropped/browsed on a create card — save it and start the
-    create-from-image flow for its kind.  Runs on the server via ui.on."""
-    import base64
+def handle_asset_upload(state: APPState, kind: str, series_id: str, e,
+                        character_id: str = None, variant_id: str = None):
+    """THE ONE DROP ENTRY for create cards: a file arrived through the
+    native uploader (dragged or browsed) — save it into the series' house
+    and start the create-from-image flow for its kind."""
+    import io
     from uuid import uuid4
     from loguru import logger
     try:
-        data_url = args.get("data") or ""
-        if "," not in data_url:
-            return
-        kind = args.get("kind")
-        series_id = args.get("series")
-        character_id = args.get("character") or None
-        raw = base64.b64decode(data_url.split(",", 1)[1])
+        raw = e.content.read()
+        name = e.name or "dropped.png"
+        logger.info(f"asset upload: kind={kind} series={series_id} file={name} "
+                    f"({len(raw)} bytes)")
 
         # RESOLVE THE HOUSE: under mount-all, the series lives in a house —
         # the root storage doesn't see it.  Save into the house that holds it.
@@ -498,7 +495,6 @@ def handle_asset_drop(state: APPState, args: dict):
                               house_of=_reg.house_of_series, key=series_id)
         updir = os.path.join(str(st.base_path), "series", series_id, "uploads")
         os.makedirs(updir, exist_ok=True)
-        name = args.get("name") or "dropped.png"
         path = os.path.join(updir, f"{uuid4().hex[:8]}-{os.path.basename(name)}")
         with open(path, "wb") as f:
             f.write(raw)
@@ -511,15 +507,13 @@ def handle_asset_drop(state: APPState, args: dict):
             pass
 
         if kind == "exemplar" and character_id:
-            variant_id = args.get("variant") or None
             from schema import CharacterVariant
             v = st.read_object(CharacterVariant, {"series_id": series_id,
                 "character_id": character_id, "variant_id": variant_id})
             if v is not None:
-                import io as _io
                 with open(path, "rb") as _f:
                     st.upload_reference_image(obj=v, name=os.path.basename(path),
-                                              data=_io.BytesIO(_f.read()), mime_type="image/png")
+                                              data=io.BytesIO(_f.read()), mime_type="image/png")
                 state.is_dirty = True
                 try:
                     ui.notify("Exemplar filed — every sheet is held to it now.", type="positive")
@@ -538,12 +532,11 @@ def handle_asset_drop(state: APPState, args: dict):
         else:
             _create_from_image(state, kind, stem or f"New {kind}", path, "")
     except Exception as ex:
-        logger.exception(f"asset drop failed: {ex}")
+        logger.exception(f"asset upload failed: {ex}")
         try:
             ui.notify(f"Couldn't start that from the image: {ex}", type="negative")
         except Exception:
             pass
-
 
 # ---------------------------------------------------------------------------
 

@@ -60,13 +60,13 @@ def test_asset_drop_saves_to_the_house_and_posts_create(storage, monkeypatch, tm
     """A dropped image lands in the series' house uploads and starts a
     create-from-image — even when the series lives in a house the root
     storage can't see (mount-all)."""
-    import base64, os
+    import os
+    from io import BytesIO
+    from types import SimpleNamespace
     from PIL import Image
     posts = []
     monkeypatch.setattr(ca, "post_user_message", lambda state, msg: posts.append(msg))
-    # a tiny png as a data URL
     p = tmp_path / "x.png"; Image.new("RGB", (8, 8), (1, 2, 3)).save(p)
-    b64 = base64.b64encode(p.read_bytes()).decode()
 
     class _State:
         def __init__(self, storage): self.storage = storage
@@ -74,9 +74,10 @@ def test_asset_drop_saves_to_the_house_and_posts_create(storage, monkeypatch, tm
     # storage fixture is the house storage itself (base_path = the house)
     from schema import Series
     ser = storage.read_all_objects(Series)[0]
-    ca.handle_asset_drop(st, {"kind": "setting", "series": ser.series_id,
-                              "character": "", "name": "Rainy Alley.png",
-                              "data": f"data:image/png;base64,{b64}"})
+    ca.handle_asset_upload(st, "setting", ser.series_id,
+                           SimpleNamespace(content=BytesIO(p.read_bytes()),
+                                           name="Rainy Alley.png",
+                                           type="image/png"))
     up = os.path.join(str(storage.base_path), "series", ser.series_id, "uploads")
     assert os.path.isdir(up) and os.listdir(up), "the image landed in the house uploads"
     assert posts and "setting" in posts[0].lower() and "reference image" in posts[0].lower()
@@ -85,7 +86,7 @@ def test_asset_drop_saves_to_the_house_and_posts_create(storage, monkeypatch, tm
 def test_exemplar_drop_uploads_onto_the_look(storage, tmp_path):
     """Dropping an exemplar on a look uploads the image straight onto that
     look (no create) — the sheets are then held to it."""
-    import base64, os
+    import os
     from PIL import Image
     from schema import CharacterModel, CharacterVariant
 
@@ -98,10 +99,12 @@ def test_exemplar_drop_uploads_onto_the_look(storage, tmp_path):
                                                "variant_id": "base"})
     assert v is not None
     before = len(storage.list_uploads(obj=v))
+    from io import BytesIO
+    from types import SimpleNamespace
     p = tmp_path / "face.png"; Image.new("RGB", (8, 8), (5, 6, 7)).save(p)
-    b64 = base64.b64encode(p.read_bytes()).decode()
-    ca.handle_asset_drop(_State(storage), {"kind": "exemplar", "series": WL,
-        "character": "ezra", "variant": "base", "name": "face.png",
-        "data": f"data:image/png;base64,{b64}"})
+    ca.handle_asset_upload(_State(storage), "exemplar", WL,
+                           SimpleNamespace(content=BytesIO(p.read_bytes()),
+                                           name="face.png", type="image/png"),
+                           character_id="ezra", variant_id="base")
     after = storage.list_uploads(obj=v)
     assert len(after) == before + 1, "the exemplar landed on the look"
