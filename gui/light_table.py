@@ -626,6 +626,15 @@ if (!window._roughDragInit) {
       ? 'link' : 'empty';
     emitEvent('drop_refused', {what: what || 'image', why});
   };
+  // EVERY FILE DRAG IS WELCOME EVERYWHERE: without a blanket dragover
+  // preventDefault the browser forbids drops over most of the page (and
+  // navigates away on a mistimed release) — accept the drag globally,
+  // then route or refuse the DROP loudly.
+  document.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files')) {
+      e.preventDefault();
+    }
+  });
   document.addEventListener('drop', (e) => {
     if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) {
       if (uploaderFor(e.target)) refuseDrop(e, 'upload');
@@ -634,7 +643,15 @@ if (!window._roughDragInit) {
     e.preventDefault();
     document.querySelectorAll('.drop-ready').forEach(z => z.classList.remove('drop-ready'));
     const zone = uploaderFor(e.target);
-    if (!zone) return;
+    if (!zone) {
+      // A MISSED DROP SPEAKS: files released outside every drop target
+      // used to vanish silently — indistinguishable from a broken app
+      if (!(e.target.closest && (e.target.closest('.create-drop-zone')
+                                 || e.target.closest('.panel-drop-zone')))) {
+        emitEvent('drop_refused', {what: 'page', why: 'missed'});
+      }
+      return;
+    }
     const input = zone.querySelector('input[type=file]');
     if (!input) return;
     const dt = new DataTransfer();
