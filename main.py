@@ -45,7 +45,12 @@ def init_logger():
 
     logger.remove()  # Remove the default logger
     logger.add(stderr, level="WARNING", backtrace=True, diagnose=True)
-    logger.add("app.log", rotation="10 MB", level="DEBUG", backtrace=True, diagnose=True)
+    # the LIVE studio's log only — a pytest run importing main must never
+    # write into app.log (test noise once masqueraded as the author's session
+    # during a live diagnosis)
+    import sys as _sys
+    if 'pytest' not in _sys.modules:
+        logger.add("app.log", rotation="10 MB", level="DEBUG", backtrace=True, diagnose=True)
 
 
 def _build_stamp() -> str:
