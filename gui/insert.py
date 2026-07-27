@@ -68,7 +68,7 @@ def view_insert(state: APPState):
             # WALK THE INSERTS: ‹ › steps through the book's full pages
             sibs = sorted(storage.read_all_objects(Insert, primary_key={
                 "series_id": series_id, "issue_id": issue_id}),
-                key=lambda i: (i.after_scene_number, i.insert_id))
+                key=lambda i: (i.after_scene_number, getattr(i, 'slot', 0), i.insert_id))
             idx = next((i for i, x in enumerate(sibs) if x.insert_id == insert_id), 0)
 
             def goto(delta):

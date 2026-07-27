@@ -1213,3 +1213,103 @@ async def test_real_send_survives_the_worker_thread(user: User, monkeypatch) -> 
             break
         await asyncio.sleep(0.1)
     assert ok, "the real send completed from the worker thread"
+
+
+# ---- DRAGON DROP: the book is rearranged by hand ----------------------
+# (these live here because the rendered-book harness does — see the
+# paste-up's own logic tests in tests/test_pasteup.py and the drop
+# handler's in tests/test_book_dragging.py)
+
+def _carriers(user, kind):
+    return [e for e in user.client.elements.values()
+            if e._props.get('data-carry') == kind]
+
+
+async def _open_the_book(user):
+    main.LocalStorage = _TmpStorage
+    sel = [{"name": "Series", "id": None, "kind": "all-series"},
+           {"name": "WL", "id": "wonders-of-the-witchlight", "kind": "series"},
+           {"name": "C", "id": "witchlight-carnival", "kind": "issue"}]
+    json.dump({"selection": sel, "messages": [], "dark_mode": False},
+              open(gui_state.STATE_FILEPATH, "w"))
+    await user.open(_url_for(sel))
+    await user.should_see("COLOPHON")
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_every_moving_part_of_the_book_wears_a_handle(user: User) -> None:
+    """THE PASTE-UP: a panel, a scene and a story can each be picked up —
+    the tile itself, the scene's caption, the story's title."""
+    await _open_the_book(user)
+
+    def marks(frame):
+        kids = list(frame.descendants())
+        return ([k for k in kids if 'grip' in (k._classes or [])],
+                [k for k in kids if 'add-side' in (k._classes or [])])
+
+    panels = _carriers(user, 'panel')
+    assert panels, "the book put tiles on the table"
+    for t in panels:
+        assert t._props.get('data-id') and t._props.get('data-scene'), \
+            "a carried tile says which panel, and which scene it came from"
+        assert t._props.get('data-carry-axis') in ('x', 'y'), \
+            "the tile says which edge the drop bar takes"
+        grips, plus = marks(t)
+        assert len(grips) == 1 and grips[0]._props.get('draggable') == 'true', \
+            "a panel is dragged by its grip"
+        assert len(plus) == 2, "a panel wears a + on each side"
+
+    scenes = _carriers(user, 'scene')
+    assert scenes, "scenes are frames too"
+    for sc in scenes:
+        assert sc._props.get('data-id')
+        assert sc._props.get('draggable') != 'true', \
+            "the manuscript stays selectable — only the grip drags"
+        grips, plus = marks(sc)
+        assert len(grips) == 1 and len(plus) == 2, \
+            "one grip, a + on each side — the same marks a panel wears"
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_a_story_with_no_scenes_still_has_a_page_to_drop_onto(user: User) -> None:
+    """A story that has not been broken down yet would otherwise vanish the
+    moment any other story has scenes — and an invisible story is one no
+    scene can ever be filed under."""
+    from schema import Story
+    storage = _TmpStorage()
+    waiting = Story(story_id='unassigned', issue_id="witchlight-carnival",
+                    series_id="wonders-of-the-witchlight", story_number=97,
+                    name='The Waiting Backup', text='Not broken down yet.')
+    storage.create_object(waiting)
+
+    await _open_the_book(user)
+    assert [s for s in _carriers(user, 'story')
+            if s._props.get('data-id') == waiting.story_id], \
+        "the waiting story stands on the table as a page"
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_an_edit_repaints_the_book_without_tearing_down_the_pane(user: User) -> None:
+    """THE MINIMAL REFRESH: the book repaints inside its own frame — the
+    frame stands, so the pane (and the reader's place in it) never resets,
+    while the pages themselves really are redrawn."""
+    await _open_the_book(user)
+    st = main.last_state
+    assert st is not None, "the page exposed its state"
+
+    def colophons():
+        return [e.id for e in st.details.descendants()
+                if str(e._props.get('data-banchor', '')) == 'colophon']
+
+    pane_children = [e.id for e in st.details.default_slot.children]
+    before = colophons()
+    assert before, "the book is on the table"
+
+    st.refresh_details()
+
+    assert [e.id for e in st.details.default_slot.children] == pane_children, \
+        "the pane itself was never cleared"
+    assert colophons() and colophons() != before, "the pages really were redrawn"

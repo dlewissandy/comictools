@@ -20,6 +20,7 @@ class Insert(BaseModel):
     name: str = Field(..., description="A short name for the insert, e.g. 'Carnival poster'.")
     description: str = Field("", description="What the page shows, in enough detail to render it.  For a mailbag: the letters and replies.  Default to empty string.")
     after_scene_number: int = Field(0, description="The insert appears after this scene number (0 = right after the script pages, before scene 1).  Default to 0.  Ignored when `location` is set.")
+    slot: int = Field(0, description="Where this page sits among the pages sharing its page turn (several full pages can be bound at one anchor — a two-page ad, a poster and the mailbag).  Low prints first.  Default to 0.")
     location: Optional[str] = Field(None, description="Pin the insert to a cover slot instead of a page turn: 'inside-front' or 'inside-back' (the classic homes for ads and the mailbag).  The indicia still prints over inside-front art.  Default None (the insert rides its after_scene_number page turn).")
     image: Optional[str] = Field(None, description="The rendered full-page art.  Default to None.")
 

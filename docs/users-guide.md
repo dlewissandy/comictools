@@ -18,6 +18,7 @@ Comic Studio is local-first and single-machine: it runs on your computer, stores
 - [A series and an issue](#a-series-and-an-issue)
 - [The script](#the-script)
 - [The open book and the detail dial](#the-open-book-and-the-detail-dial)
+- [The paste-up](#the-paste-up)
 - [Panel shapes and the page flow](#panel-shapes-and-the-page-flow)
 - [The series room: cast, settings, props, wardrobe](#the-series-room-cast-settings-props-wardrobe)
 - [The light table](#the-light-table)
@@ -164,7 +165,7 @@ Each story sheet ends in a foot chip that matches where the story stands:
 - Text and existing scenes: **re-break: update the scenes** — the Editor merges changes into the existing scenes in place, never duplicating them.
 - No text: **write it with me**.
 
-The last sheet carries **+ story** and **+ insert** chips. Stories reorder with `‹ ›` (single steps); tearing a story out is a request to the Editor, not a silent delete.
+The last sheet carries **+ story** and **+ insert** chips. A story is a frame like everything else: drag it by its grip to reorder it, and its side `+` lays another story — see [The paste-up](#the-paste-up). Tearing a story out is a request to the Editor, not a silent delete.
 
 Every mutation in the book leaves a **receipt** — a brief notice in the corner of the screen naming what changed and where. Receipts persist in the conversation's record but are not shown in the chat pane, which stays a conversation; the Editor's own tool work does appear there, as the receipt rows described in [The Editor](#the-editor). Receipts are the studio's paper trail; recovery is through the wastebasket, not receipt-level undo.
 
@@ -182,11 +183,11 @@ The book has five dial stops, rendered as chips in the masthead:
 | **ROUGHS** | Panel tiles showing the rough — the composed layer stack — with a ROUGH tag |
 | **PROOFS** | Panel tiles showing the finished rendered image, or a "no proof yet" placeholder — never the rough |
 
-A **beat** is the written description of what one panel shows. A **rough** is the panel's working composition — layers arranged on the light table. A **proof** is a finished render you have chosen to feature.
+A panel carries its words in two lengths. The **beat** is the moment it shows, in a sentence or three — the line you skim to follow the story across a page, and the face a panel wears in the book. The **brief** is the full visual description, detailed enough that an artist could ink it from those words alone; it is what the renderer treats as the exact instruction. (A *script* is what a story or a scene has. A panel has a beat and a brief.) A **rough** is the panel's working composition — layers arranged on the light table. A **proof** is a finished render you have chosen to feature.
 
 The dial position and your reading spot are remembered in memory only — both reset when the app restarts. Flipping the dial reopens the book at the top unless a door (from the dashboard, a chip, a tile) set a destination first.
 
-Pages use a real comic trim of 6.625 × 10.1875 inches with a 6 × 10 unit live area; the difference breathes as margins. Only content sheets carry a folio (page number), so the numbers on screen match the numbers in print.
+Pages use the standard comic trim of **6.625 × 10.25 inches** around a **6 × 10** live area, so the paper breathes 5/16 inch at the sides and 1/8 inch at head and foot, and panels are set with a **3/16-inch gutter** between them (none at the trim edge, where the margin is already the gutter). Screen and press draw from the same numbers. Only content sheets carry a folio (page number), so the numbers on screen match the numbers in print.
 
 The book renders in imposition order: front cover, inside-front, the stories, the interior pages, any orphaned inserts, inside-back, back cover, and the colophon. The closing pair always holds together; an odd interior leaves one blank slot rather than shifting the covers.
 
@@ -198,7 +199,7 @@ At the **SCENES** stop, each scene is a manuscript page: its text (clamped past 
 - A **cast chip** opens a character-and-look picker (a **look** is a character's dressed variant — outfit and props; the series room chapter covers them); choosing adds that cast member to the scene. Existing setting and cast render as removable chips — the `×` writes the scene, the chip itself visits the asset.
 - An orange **panels** chip appears while the scene has no panels; clicking asks the Editor to break the scene into panels.
 
-A scene's `‹ ›` arrows move it a single step; deleting a scene is always a request to the Editor.
+A scene is a frame at this stop: drag it by its grip to move it, and use the `+` on either side to lay another scene there ([The paste-up](#the-paste-up)). Deleting a scene is always a request to the Editor.
 
 ### Beats and slips
 
@@ -206,12 +207,78 @@ At **BEATS**, scenes that have panels show their panel tiles; scenes that do not
 
 Each panel tile carries:
 
-- The beat text (or *"unwritten panel"*).
-- A **scene cap** on the first tile of each scene's run — `<n> · <NAME>` — carrying the scene menu (open, move, add a panel, delete).
+- The beat (or, on an empty panel, the placeholder frame saying how to fill it).
+- A **scene cap** on the first tile of each scene's run — `<n> · <NAME>` — carrying the scene menu (open, layout, add a panel, delete).
+
+**Dropping an image on a panel** lays it on the light table as the background plate, locks the frame to the image's own shape, and then asks the picture for the panel's words: its **name**, its **beat** and its **brief**. All three, and only where you haven't written them yourself — anything you wrote stands. That reading is one vision-model call; nothing renders. (Panels dropped before this wrote the brief but left the beat empty, so they read as blank in the book; ask the Editor to write beats for them, or re-drop the image.)
 - A pencil: **Rough it** while the panel has no layers; the moment a rough exists the button becomes **Proof it** (a brush). A click can never clobber a rough. The pencil does not render in the book — it opens the panel's light table and starts that table's own flow there: rough-building if the panel has no layers, proofing if a rough exists. Costs are quoted on the table itself.
-- A tile menu with the shape picker, `◂ ▸` move within the scene, **Edit the script…** (the intercept editor on the beat), **Re-rough** (only when a rough exists, behind a confirm dialog — rebuilding re-poses the cast and redraws hand-arranged layers), and **Tear this panel out…** (an Editor request).
+- The frame's three marks: a **grip** on hover to drag it, a circled **`+`** on each side to lay another panel there, and the two drop faces — see [The paste-up](#the-paste-up).
+- A tile menu for what the hand can't do directly: the shape picker, **Edit the beat…** (the intercept editor), **Re-rough** (only when a rough exists, behind a confirm dialog — rebuilding re-poses the cast and redraws hand-arranged layers), and **Tear this panel out of the book** — one click, straight to the wastebasket, no Editor turn spent.
 
 Clicking anywhere else on a tile opens the panel's light table.
+
+---
+
+## The paste-up
+
+Comics were assembled by hand long before they were assembled on screens: an artist lifted a panel off the board with a scalpel and glued it down two pages over. The book works the same way, and it works the same way for **everything** in it.
+
+**Every thing in the book is a frame** — a panel, a scene, a story, a page — and every frame wears the same three marks.
+
+### The grip
+
+Hover a frame and a small grip appears at its top-left corner. **That is the handle, and the only handle**: a frame is dragged by its grip and by nothing else, so the words inside it stay selectable under your hand.
+
+### Two ways to drop
+
+A carried frame asks the frame under your cursor one of two questions, depending on *where* on it you are:
+
+| Where you release | What you see | What happens |
+| --- | --- | --- |
+| the **body** — the middle of the frame | the frame lights up **blue** | the two **swap** places |
+| the **gutter** — the outer quarter of either side | a heavy blue **bar** stands in the seam | the carried frame is **inserted** there |
+| the body of a valid **parent** | the frame lights up **green** | the carried thing **moves into** it |
+
+So `[a] [b] [c]`: drag **c** onto the body of **b** and they trade — `[a] [c] [b]`. Drag **a** into the gutter between **b** and **c** and it lands between them — `[b] [a] [c]`. That gutter is real: panels are printed with a 3/16-inch channel between them, and the screen draws them exactly where the press does.
+
+A swap trades places **in the book**, completely. If two panels live in different scenes, they trade scenes; if two scenes run in different stories, they trade stories. Whatever the swap means, it happens.
+
+The parent rule is the third gesture: a panel dropped on a scene's body joins that scene, a scene dropped on a story's body is filed under it. A **full page** has no parent — it binds at a *page turn*, so it lands at the turn nearest wherever you dropped it, and two full pages sharing a turn reorder by being dropped on each other.
+
+A drop that isn't allowed shows no mark at all, and releasing does nothing.
+
+### The + that lays the next one
+
+Each frame carries a small circled **`+`** on its left edge and on its right edge, half on and half off the frame so it reads as belonging to the seam. One click lays a new **placeholder** of that same kind on that side. Nothing else moves — the neighbours keep their order, and only the numbering closes up around the newcomer.
+
+| The `+` on… | lays… |
+| --- | --- |
+| a panel | another panel, on that side of it |
+| a scene page | an empty scene, in the same story and the same style |
+| a story page | a blank manuscript page |
+| a page, a full page, the front covers | a full-page placeholder at that page turn |
+
+A scene is a frame **at the SCENES stop**, where it has a page of its own. At the panel stops its caption is only a label saying whose run those tiles belong to — a panel still crosses into another scene by being dropped among that scene's tiles.
+
+The `+` circles fade out while you are dragging: one thing at a time on any seam.
+
+### The placeholder
+
+Everything the `+` lays is a **placeholder**, and every placeholder in the book looks the same: a dotted frame that says what it is and how to fill it — *"EMPTY PANEL — drop an image here, or click for the light table."* A full page is that frame at page size, a panel is the same frame smaller, and the smallest panels show the mark and the name without the sentence. An empty scene says to write it or break it into panels.
+
+Once a thing has content it stops being a placeholder: a panel with a beat shows its beat, a scene with a script shows its script.
+
+### Nothing is lost
+
+A panel that changes scene **carries its whole folder with it** — the art on its light table, its rough, its brief — and every locator it holds is rewritten to its new address. Nothing is copied and nothing is left behind. The one thing a move releases is a **pinned page** that has lost a panel: a pin is an exact fill the author picked for a specific set of panels, and it stops being true the moment one walks away, so the page rejoins the flow and the receipt says so.
+
+Every drop leaves a receipt naming what happened — *"⇄ Ticket Booth Exchange and Duo of Doctors traded places"*, *"✂️ pasted Ticket Booth Exchange into scene 4 as panel 2 — its art came with it."* A fumbled drop does nothing at all; the book is never scrambled by a missed gesture.
+
+A story that has not been broken down into scenes yet still prints its own page in the book, precisely so a scene has somewhere to land. Once it has scenes it steps back — the scenes *are* the story now.
+
+There are no `‹ ›` arrows anywhere in the book. The grip, the two drops and the two `+` circles replaced them.
+
+The book **keeps your place** through all of it: a drop repaints the pages where you are reading, and the masthead, the detail dial and your scroll position stay exactly where you left them.
 
 ---
 
@@ -319,7 +386,7 @@ Below the rough sits **the brief** — the board's written instruction to the re
 
 ### Roughing: building the table from the brief
 
-The **build the table** button reads the brief (the beat plus the description) and lays the table for you:
+The **build the table** button reads the panel's words — the beat plus the brief — and lays the table for you:
 
 1. An empty brief refuses with a warning — there is nothing to build from.
 2. A **brief gate** (a text-model call) assesses whether the brief is thin. It fails open — if the check itself errors, work proceeds. A thin brief offers three doors: *Flesh it out together* (a billed Editor turn), *rough it anyway*, or *Not now*.
@@ -404,16 +471,16 @@ Featuring a mark **writes it home**: a masthead take lands on the series record 
 
 ## Full pages: turns, inserts, inside covers
 
-Between story pages you can bind in full-page material — **inserts**. Six kinds exist: **poster**, **ad**, **pin-up**, **mailbag**, **title-page**, and plain **page**. The book's own chips offer the four named kinds, and the page-turn bar lays a plain page; a title-page is created by asking the Editor.
+Between story pages you can bind in full-page material — **inserts**. Six kinds exist: **poster**, **ad**, **pin-up**, **mailbag**, **title-page**, and plain **page**. The book's own chips offer the four named kinds, and [the `+`](#the--that-lays-the-next-one) lays a plain page; a title-page is created by asking the Editor.
 
-- A transparent **page-turn bar** rides the bottom edge of every content sheet. Clicking it lays a bare insert page at that spot — a free, local write; nothing renders and no Editor turn is spent.
+- Every page container wears the circled **`+`** on each side. Clicking it lays a bare full page at that page turn — a free, local write; nothing renders and no Editor turn is spent.
 - The **+ insert** chip and the inside-cover menus offer the four named kinds.
 
-An insert sheet shows its rendered art if it has any; else its description, styled as manuscript; else a ghost with its kind's icon. You can:
+An insert sheet shows its rendered art if it has any; else its description, styled as manuscript; else a ghost with its kind's icon. A bare full page behaves exactly like a bare panel tile: **click it to compose on its light table, or drop an image straight onto it** — the sheet outlines green while a file is over it, so you can see you're on target. You can:
 
 - **Drop an image file anywhere on the sheet** — it becomes the insert's art directly.
 - **Ink it** — the brush appears only while the insert is unrendered, and it is the book's only direct render button: one billed high-quality render through the render queue.
-- Edit the notes (intercept editor), move it with `‹ ›` (the stride matches the dial: whole stories at SCRIPTS, single scenes elsewhere), open its light table, or strike it with `✕` — inserts are the one thing the book deletes directly, straight to the wastebasket.
+- Edit the notes (intercept editor), **drag it by its grip** to bind it at another page turn, open its light table, or strike it with `✕` — inserts are the one thing the book deletes directly, straight to the wastebasket.
 
 Inserts placed at an inside cover get a release button that returns them to the page flow. An insert whose anchor scene no longer exists is never lost — it renders at the back of the book, before the inside-back cover, until you re-place it.
 
@@ -556,8 +623,9 @@ Collected from the chapters above, in one place:
 - Renders cost real money; larger jobs are announced before or as they queue; the spend ledger at `~/.comic-studio/spend.json` holds daily estimates, not invoices.
 - The image model produces exactly three sizes: 1024×1024, 1536×1024, 1024×1536.
 - The app is local-first and single-machine; collaboration is through git, and same-object edits conflict with no in-app merge tool.
-- The detail dial and your reading spot reset on restart; panel, scene, and story reordering is single-step (no drag-reorder).
-- Scene, story, panel, and series deletion route through the Editor by design; only inserts and unused assets strike directly.
+- The detail dial and your reading spot reset on restart. (Within a session the book keeps your place across edits.)
+- Dragging moves one thing at a time — there is no multi-select paste-up.
+- Panels, scenes, full pages and unused assets **strike directly**: one click files them in the wastebasket, with the cascades (page refs stripped, numbers closed up, insert anchors carried) and no model call. Stories, issues, series and houses keep their conversational confirmation — that friction is proportional to the blast radius.
 - Striking a setting shot has no wastebasket entry; emptying a torn-up pile burns permanently after a confirm; the 30-day wastebasket purge is a manual, confirmed button in the wastebasket dialog — nothing in the studio deletes on its own.
 - The table's "drop a reference image" row currently fails to save the file — use the paste/drop dialog instead.
 - The native folder chooser is macOS-only; elsewhere, type the path.

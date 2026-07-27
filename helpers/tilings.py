@@ -17,6 +17,32 @@ from __future__ import annotations
 from functools import lru_cache
 
 W, H = 6, 10
+
+# ---- THE PAGE ITSELF, in inches — the one truth screen and print share ----
+# A standard US comic trims at 6.625 x 10.25.  The panels live inside a
+# 6 x 10 live area, so the paper breathes 5/16in at the sides and 1/8in
+# at head and foot.  Between two panels runs a GUTTER of 3/16in — the
+# white channel the eye reads across; at the trim edge there is none,
+# because the margin is already the gutter there.  (At 150dpi that is
+# 994 x 1538 px, 47 / 19 px margins, a 28px gutter — the numbers the
+# binder prints with.)
+TRIM_W, TRIM_H = 6.625, 10.25
+MARGIN_X, MARGIN_Y = (TRIM_W - W) / 2, (TRIM_H - H) / 2
+GUTTER = 0.1875
+
+
+def cell_box(x: float, y: float, w: float, h: float, grid_h: float = 10.0):
+    """One cell of the unit grid as its PRINTED box, in inches from the
+    trim's top-left corner: (left, top, width, height).  The gutter is
+    taken out of every INTERIOR edge and never off the trim edge — the
+    same rule the binder composes with, so the sheet on screen is the
+    sheet you read."""
+    uy = H / grid_h
+    left = MARGIN_X + x + (GUTTER / 2 if x > 0.05 else 0)
+    right = MARGIN_X + (x + w) - (GUTTER / 2 if x + w < W - 0.05 else 0)
+    top = MARGIN_Y + y * uy + (GUTTER / 2 if y > 0.05 else 0)
+    bottom = MARGIN_Y + (y + h) * uy - (GUTTER / 2 if y + h < grid_h - 0.05 else 0)
+    return left, top, right - left, bottom - top
 # (w, h) in grid units -> the panel vocabulary that produces that piece
 # (squares come in 1x/2x/3x — the 6x6 near-splash; wide/tall stop at 2x,
 # a landscape 3x would be 9 units wide and off the paper)

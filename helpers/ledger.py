@@ -65,7 +65,7 @@ def issue_ledger(storage, series_id: str, issue_id: str) -> Ledger:
     for c in covers:
         cover_at.setdefault(c.location.value, c)
     inserts = sorted(storage.read_all_objects(Insert, primary_key=pk),
-                     key=lambda i: (i.after_scene_number, i.insert_id))
+                     key=lambda i: (i.after_scene_number, getattr(i, 'slot', 0), i.insert_id))
 
     def rendered(obj) -> bool:
         return bool(obj.image and os.path.exists(obj.image))

@@ -186,10 +186,11 @@ def view_panel(state: APPState):
         page = comic_page()
         page.__enter__()
 
-        # THE SCRIPT: what happens in this panel — the line the whole
-        # render is generated from, so it stays front and center.
+        # THE BEAT: the moment this panel shows — the line the whole
+        # render is generated from, so it stays front and center.  (Its
+        # long form is THE BRIEF, on the light table below.)
         with cpanel(12):
-            markdown_field_editor(state, "script", panel.beat)
+            markdown_field_editor(state, "beat", panel.beat)
 
         # THE LIGHT TABLE: stack, rough, and print side by side.
         with ccell(12):

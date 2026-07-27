@@ -24,11 +24,17 @@ from schema import Issue, SceneModel, Panel, Cover, Series, Publisher
 # 6.625in x 10.1875in at 150dpi — US standard comic trim.  The live area
 # is the 6x10-unit grid (1 unit = 1 inch); the difference is the fudge
 # room for margins.
-PAGE_W, PAGE_H = 994, 1528
-MARGIN_X = (PAGE_W - 900) // 2    # 47px ≈ 5/16in side margins
-MARGIN_Y = (PAGE_H - 1500) // 2   # 14px top/bottom
+# THE PAGE, at 150dpi, derived from the one geometry the screen also
+# draws with (helpers/tilings) — a standard 6.625 x 10.25 comic trim
+# around a 6 x 10 live area, with a 3/16in gutter between panels.
+from helpers.tilings import (TRIM_W as _TRIM_W, TRIM_H as _TRIM_H,
+                             MARGIN_X as _MX, MARGIN_Y as _MY, GUTTER as _G)
+DPI = 150
+PAGE_W, PAGE_H = round(_TRIM_W * DPI), round(_TRIM_H * DPI)   # 994 x 1538
+MARGIN_X = round(_MX * DPI)       # 47px = 5/16in side margins
+MARGIN_Y = round(_MY * DPI)       # 19px = 1/8in head and foot
 MARGIN = MARGIN_X                 # text blocks (indicia, credits) keep this inset
-GUTTER = 28      # space between panels on a page
+GUTTER = round(_G * DPI)          # 28px = 3/16in between panels
 PAPER = (253, 252, 248)   # the sheet's own white — .book-page wears it too
 
 # BUMP THIS whenever the composition math changes shape: the reading room
@@ -428,7 +434,7 @@ def compose_book(storage: GenericStorage, series_id: str, issue_id: str
     # real thing)
     from schema import Insert
     inserts = sorted(storage.read_all_objects(Insert, {"series_id": series_id, "issue_id": issue_id}),
-                     key=lambda i: (i.after_scene_number, i.insert_id))
+                     key=lambda i: (i.after_scene_number, getattr(i, 'slot', 0), i.insert_id))
     if inserts:
         scene_no = {sc.scene_id: sc.scene_number
                     for sc, _p in _reading_order(storage, series_id, issue_id)}

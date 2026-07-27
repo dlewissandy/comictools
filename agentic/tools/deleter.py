@@ -178,6 +178,16 @@ def delete_panel(wrapper: RunContextWrapper[APPState], series_id: str, issue_id:
         from storage import registry as _reg
         # the key names its own house — read/write where the object LIVES
         storage = _reg.storage_for_key({"series_id": series_id}, state.storage)
+        # CLOSE THE GAP, exactly as a struck scene does: the numbers are what
+        # the book, the receipts and the author all count in, so panel 4
+        # leaving must not leave 1,2,3,5,6 behind
+        sibs = sorted(storage.read_all_objects(
+            Panel, {"series_id": series_id, "issue_id": issue_id, "scene_id": scene_id}),
+            key=lambda p: p.panel_number)
+        for j, p in enumerate(sibs):
+            if p.panel_number != j + 1:
+                p.panel_number = j + 1
+                storage.update_object(p)
         for page in storage.read_all_objects(Page, {"series_id": series_id, "issue_id": issue_id}):
             new_rows = [[r for r in row if r.panel_id != panel_id] for row in page.rows]
             new_rows = [row for row in new_rows if row]

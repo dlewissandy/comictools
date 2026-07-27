@@ -101,7 +101,9 @@ def init_layout(logger):
     # speech balloons for the conversation.  Two token classes carry it all.
     ui.add_head_html('<link href="https://fonts.googleapis.com/css2?family=Bangers&display=swap" rel="stylesheet">')
     from gui.light_table import DRAG_JS
+    from gui.issue import BOOK_DRAG_JS
     ui.add_head_html(DRAG_JS)
+    ui.add_head_html(BOOK_DRAG_JS)
     ui.add_css("""
         :root { --ink:#181410; --paper:#f2ead8; --panel:#fffdf4;
                 --caption:#f9df7b; --caption-ink:#181410; }
@@ -454,7 +456,7 @@ def init_layout(logger):
             .book-col-1 { grid-column: auto !important; }
             .book-masthead { flex-wrap: wrap !important; }
         }
-        .book-page { width: var(--pw); aspect-ratio: 6.625 / 10.1875; position: relative;
+        .book-page { width: var(--pw); aspect-ratio: 6.625 / 10.25; position: relative;
                      background: #fdfcf8; border-radius: 2px; overflow: hidden;
                      box-shadow: 0 6px 18px rgba(0,0,0,.35), 0 1px 4px rgba(0,0,0,.25);
                      cursor: default;
@@ -465,16 +467,74 @@ def init_layout(logger):
         .book-page .text-gray-500 { color: #6b7280 !important; }
         .book-col-1 { grid-column: 1; }
         .book-page--ghost-faint { opacity: .55; }
-        /* THE PAGE TURN'S BAR (the author's design): a VERTICAL dashed
-           slot standing in the gutter at the sheet's right edge — between
-           this page and the next.  Click it and a dotted placeholder page
-           appears right there.  Never a grid element, so the two-up
-           pairing can never shift. */
-        .book-turn-bar { position: absolute; top: 4%; bottom: 4%; right: 3px;
-                         width: 9px; border: 2px dashed var(--ink);
-                         border-radius: 5px; opacity: .3; cursor: copy;
-                         z-index: 12; transition: opacity .15s, width .15s; }
-        .book-turn-bar:hover { opacity: .9; width: 13px; }
+        /* ============ ONE GRAPHICAL METAPHOR ============================
+           Every thing in the book — a panel, a scene, a story, a page —
+           is a FRAME.  Every frame wears the same three marks:
+
+             (+)  a circled + centered on each side: one click lays a new
+                  placeholder of that same kind on that side
+              ⣿   a GRIP at the top-left, on hover: the frame is dragged
+                  by it, so the words inside stay selectable
+             ┆    while something is carried, a frame answers two ways —
+                  over its BODY it lights up (release to swap), over the
+                  GUTTER at its edge a bar appears (release to insert)
+           ================================================================ */
+
+        /* THE CIRCLED + — a WHOLE circle, centred on the side it belongs
+           to, and only on the frame you are pointing at.  It sits just
+           INSIDE the edge because every frame clips to its own border
+           (art must never spill past a panel) — a circle straddling that
+           border would be sliced in half. */
+        .add-side { position: absolute; top: 50%; z-index: 14;
+                    transform: translateY(-50%);
+                    width: 20px; height: 20px;
+                    border-radius: 50%; cursor: copy;
+                    background: var(--paper, #f2ead8);
+                    border: 1.5px solid var(--ink); color: var(--ink);
+                    display: flex; align-items: center; justify-content: center;
+                    font-weight: 900; font-size: 13px; line-height: 1;
+                    box-shadow: 0 1px 3px rgba(0,0,0,.35);
+                    opacity: 0; pointer-events: none;
+                    transition: opacity .12s, transform .12s; }
+        .add-side--left { left: 4px; }
+        .add-side--right { right: 4px; }
+        /* the frame under the pointer shows its two circles, and nothing
+           else does — so two neighbours can never crowd one gutter.  A page
+           holds its panels, and hovering a panel hovers the page too, so a
+           page stands down while the pointer is on one of its tiles: you
+           get the circles of the ONE frame you are actually pointing at. */
+        .tile:hover > .add-side,
+        .book-page:hover:not(:has(.tile:hover)) > .add-side {
+            opacity: .85; pointer-events: auto; }
+        .add-side:hover { opacity: 1;
+                          transform: translateY(-50%) scale(1.18); }
+        /* on a TILE the circle is smaller — a panel is a smaller frame, so
+           the same mark, scaled, exactly as the author asked */
+        .tile > .add-side { width: 15px; height: 15px;
+                            font-size: 11px; border-width: 1px; z-index: 8; }
+        .tile > .add-side--left { left: 3px; }
+        .tile > .add-side--right { right: 3px; }
+        /* nothing but the drop bar sits on an edge while a drag is in
+           flight — one thing at a time on any seam */
+        body.book-carrying .add-side { opacity: 0 !important;
+                                       pointer-events: none !important; }
+
+        /* THE GRIP — the handle every frame is dragged by, on hover only
+           (the author's call: the frames must not wear permanent furniture) */
+        .grip { position: absolute; top: 2px; left: 2px; z-index: 15;
+                width: 16px; height: 16px; border-radius: 3px;
+                background: var(--paper, #f2ead8); border: 1px solid var(--ink);
+                color: var(--ink); cursor: grab;
+                display: flex; align-items: center; justify-content: center;
+                font-size: 11px; line-height: 1; opacity: 0;
+                transition: opacity .12s; }
+        .grip:active { cursor: grabbing; }
+        .tile:hover > .grip, .book-page:hover > .grip,
+        .grip:hover, .grip:focus { opacity: .9; }
+        .tile > .grip { width: 12px; height: 12px; font-size: 8px; }
+        /* the caption sits top-left too — it steps aside for the grip */
+        .tile:hover > .tile-cap { padding-left: 16px; }
+        .book-page:hover > .page-cap { padding-left: 20px; }
         /* LONG WORDS GET ROOM: when an edit lands a manuscript in the
            conversation box, the box opens tall for that one edit */
         .input-tall textarea { max-height: 45vh !important; }
@@ -495,7 +555,7 @@ def init_layout(logger):
         .page-ghost-hint { font-size: .72rem; opacity: .6; font-style: italic; }
         .page-folio { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
                       font-size: .62rem; color: #8a8378; z-index: 6; }
-        .page-tools { position: absolute; top: 4px; right: 4px; z-index: 7;
+        .page-tools { position: absolute; top: 4px; right: 18px; z-index: 7;
                       background: rgba(255,255,255,.75); opacity: 0; transition: opacity .15s; }
         .book-page:hover .page-tools { opacity: 1; }
         .page-small-print { position: absolute; bottom: 10px; left: 10%; width: 80%;
@@ -581,9 +641,56 @@ def init_layout(logger):
                 border: 1.5px solid #1c1a17; background: #fff;
                 transition: box-shadow .12s; }
         .tile:hover { box-shadow: inset 0 0 0 2px #c62828; z-index: 5; }
-        /* A PLACEHOLDER PANEL: a bare tile takes dropped art directly */
-        .tile.panel-drop-zone { outline: 2px dashed rgba(110, 100, 80, .45);
-                                outline-offset: -5px; }
+        /* ---- the two answers a frame gives while something is carried --
+           Over the BODY: the frame lights up — release and the two SWAP
+           places in the book.  Over the GUTTER at an edge: a heavy bar
+           stands in the seam — release and the carried thing is INSERTED
+           there.  Over a frame that is a valid PARENT: the frame lights
+           up in green — release and the thing moves into it. */
+        [draggable='true'] { cursor: grab; }
+        [draggable='true']:active { cursor: grabbing; }
+        .carried { opacity: .3; }
+        /* THE BAR IN THE GUTTER — drawn in the white channel between two
+           frames, never on top of the art */
+        .carry-before, .carry-after { position: relative; }
+        .carry-before::after, .carry-after::after {
+            content: ''; position: absolute; background: #2563eb;
+            box-shadow: 0 0 0 1px rgba(255,255,255,.9); z-index: 40;
+            pointer-events: none; border-radius: 2px; }
+        .carry-before::after { inset: 2% auto 2% -7px; width: 5px; }
+        .carry-after::after  { inset: 2% -7px 2% auto; width: 5px; }
+        [data-carry-axis='y'].carry-before::after { inset: -7px 2% auto 2%; height: 5px; width: auto; }
+        [data-carry-axis='y'].carry-after::after  { inset: auto 2% -7px 2%; height: 5px; width: auto; }
+        /* THE HIGHLIGHT — this frame will trade places with the carried one */
+        .carry-swap { outline: 3px solid #2563eb; outline-offset: -3px;
+                      box-shadow: inset 0 0 0 100vmax rgba(37,99,235,.16); }
+        /* THE PARENT — the carried thing will move INTO this frame */
+        .carry-into { outline: 3px solid #2e7d32; outline-offset: -3px;
+                      box-shadow: inset 0 0 0 100vmax rgba(46,125,50,.14); }
+        /* ---- THE PLACEHOLDER, one look at every size --------------------
+           An empty thing is a DOTTED FRAME that says how to fill it: the
+           full page taught it, and a panel is simply the same frame,
+           smaller.  A scene and a story wear it too. */
+        .ghost-frame { border: 2px dashed var(--ink) !important;
+                       background: transparent !important;
+                       box-shadow: none !important; }
+        .ghost-fill { position: absolute; inset: 0; display: flex;
+                      flex-direction: column; align-items: center;
+                      justify-content: center; gap: 4px; padding: 8px;
+                      text-align: center; pointer-events: none; }
+        .ghost-fill__icon { font-size: 2rem !important; opacity: .4; }
+        .ghost-fill__what { font-size: .68rem; font-weight: 800;
+                            letter-spacing: .06em; text-transform: uppercase;
+                            opacity: .6; }
+        .ghost-fill__how { font-size: .58rem; font-style: italic; opacity: .55;
+                           line-height: 1.3; max-width: 90%; }
+        /* a panel is the same frame at panel size — the type shrinks with it */
+        .tile .ghost-fill { gap: 2px; padding: 3px; }
+        .tile .ghost-fill__icon { font-size: 1.1rem !important; }
+        .tile .ghost-fill__what { font-size: .46rem; letter-spacing: .04em; }
+        .tile .ghost-fill__how { font-size: .42rem; line-height: 1.2; }
+        /* the smallest tiles have room for the mark alone */
+        .tile--tiny .ghost-fill__how { display: none; }
         .tile-beat { position: absolute; inset: 0; background: #f9f4e0;
                      padding: 4px 6px; overflow: hidden; }
         .tile-beat--capped { padding-top: 16px; }
@@ -621,8 +728,13 @@ def init_layout(logger):
                     border-top: none; border-left: none; color: var(--caption-ink, #1c1a17);
                     font-size: .5rem; font-weight: 800; letter-spacing: .05em;
                     padding: 0 5px; max-width: 85%; overflow: hidden;
-                    text-overflow: ellipsis; white-space: nowrap; }
-        .tile-tools { position: absolute; bottom: 2px; right: 2px; z-index: 6;
+                    text-overflow: ellipsis; white-space: nowrap;
+                    display: flex; align-items: stretch; }
+        .tile-cap > :first-child { overflow: hidden; text-overflow: ellipsis;
+                                   white-space: nowrap; align-self: center; }
+        /* the tools clear the tile's + bar at the right edge — a control
+           must never sit under another control */
+        .tile-tools { position: absolute; bottom: 2px; right: 13px; z-index: 6;
                       background: rgba(255,255,255,.85); border-radius: 10px;
                       opacity: .45; transition: opacity .15s; }
         .tile:hover .tile-tools { opacity: 1; }
@@ -645,7 +757,7 @@ def init_layout(logger):
                          box-shadow: 2px 2px 0 rgba(0,0,0,.35); }
 
         .book-page--insert { gap: 8px; }
-        .insert-foot { position: absolute; bottom: 0; left: 0; right: 0;
+        .insert-foot { position: absolute; bottom: 0; left: 0; right: 16px;
                        background: rgba(255,255,255,.85); z-index: 6;
                        opacity: 0; transition: opacity .15s; }
         .book-page:hover .insert-foot { opacity: 1; }
@@ -655,7 +767,7 @@ def init_layout(logger):
         .script-body { flex: 1; overflow-y: auto; padding: 30px 16px 4px; min-height: 0; }
         .script-text { font-size: .72rem; line-height: 1.45; }
         .script-text p { margin-bottom: .5em; }
-        .script-foot { padding: 2px 10px; }
+        .script-foot { padding: 2px 18px 2px 10px; }
         .script-bare { padding: 0 10px 10px; }
         /* THE PAGE NEVER SCROLLS: a long manuscript fades out like a real
            proof; the "continues" slip opens the whole text */
@@ -1429,7 +1541,7 @@ def read_issue_page(series_id: str, issue_id: str):
                         align-items: center; justify-content: center; }
         .reader-spread { display: flex; align-items: stretch; justify-content: center;
                          height: 100%; gap: 0; }
-        .reader-sheet { height: 100%; aspect-ratio: 6.625 / 10.1875; background: #fff;
+        .reader-sheet { height: 100%; aspect-ratio: 6.625 / 10.25; background: #fff;
                         position: relative; flex-shrink: 0;
                         box-shadow: 0 14px 44px rgba(0,0,0,.6), 0 2px 8px rgba(0,0,0,.4); }
         /* THE PHONE READS ONE PAGE AT A TIME: width-driven, never clipped */

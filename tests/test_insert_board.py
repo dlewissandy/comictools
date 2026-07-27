@@ -79,14 +79,15 @@ def test_located_inserts_take_the_inside_slots(storage):
 
 
 def test_the_book_offers_the_page_turn_door():
-    """The open book carries the '+ full page here' slip between scenes,
-    and the inside-cover ghosts offer both lives (cover art, or an ad/
-    mailbag insert living there)."""
+    """Every page container carries the '+ full page' bar at its right
+    edge, and the inside-cover ghosts offer both lives (cover art, or an
+    ad/mailbag insert living there)."""
     src = open("gui/issue.py").read()
-    assert "def insert_door(" in src and "book-turn-bar" in src
-    assert src.count("insert_door(") >= 4, "the door rides both altitudes"
-    assert "host=" in src.split("def insert_door", 1)[1][:400], \
-        "the door rides its HOST sheet, never the grid"
+    assert "def insert_door(" in src and "add-side" in src
+    assert "frame(sheet, 'page'" in src and "frame(sh, 'insert'" in src, \
+        "every page container and every full page wears the frame"
+    body = src.split("def frame(", 1)[1][:2000]
+    assert "with host:" in body, "the frame's + rides its HOST sheet, never the grid"
     assert "_make_insert(k, location=loc)" in src, \
         "inside slots offer the insert kinds"
     lt = open("gui/light_table.py").read()

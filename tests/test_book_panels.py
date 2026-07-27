@@ -79,14 +79,15 @@ def _png_event(w, h, name):
 
 
 def _sync_board(monkeypatch, name="Lantern Midway",
-                description="A LANTERN-LIT MIDWAY at dusk."):
+                description="A LANTERN-LIT MIDWAY at dusk.",
+                beat="Edda steps onto the midway as the lanterns catch."):
     import helpers.render_queue as rq
     import helpers.generator as g
     monkeypatch.setattr(rq, "enqueue_renders",
                         lambda state, jobs, role=None: [a(j()) for _l, j, a in jobs])
     monkeypatch.setattr(g, "invoke_generate_api",
                         lambda prompt, **kw: SimpleNamespace(
-                            name=name, description=description))
+                            name=name, beat=beat, description=description))
 
 
 def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
@@ -112,7 +113,10 @@ def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
     assert plate and os.path.exists(plate), "the picture lies on the table"
     assert fresh.image is None, "a plate is not a proof"
     assert fresh.description == "A LANTERN-LIT MIDWAY at dusk.", \
-        "the words were written from the picture"
+        "the brief was written from the picture"
+    assert fresh.beat == "Edda steps onto the midway as the lanterns catch.", \
+        "AND THE BEAT: a dropped panel with a brief but no beat reads as " \
+        "blank in the book — the beat is the face a panel shows there"
     assert any("took the dropped image" in n for n in notes)
     assert any("named its panel" in n for n in notes)
 
@@ -120,11 +124,13 @@ def test_dropped_image_dresses_the_placeholder(storage, monkeypatch):
 def test_drop_never_clobbers_the_authors_words(storage, monkeypatch):
     """A drop dresses the ART; the author's name and description stand."""
     import gui.issue as gi
-    _sync_board(monkeypatch, name="Machine Name", description="machine words")
+    _sync_board(monkeypatch, name="Machine Name", description="machine words",
+                beat="machine beat")
     sc, bare = _bare_panel(storage)
     bare = storage.read_object(Panel, bare.primary_key)
     bare.name = "The Gatekeeper"
     bare.description = "Edda at the gate, lantern high."
+    bare.beat = "Edda lifts the lantern."
     storage.update_object(bare)
     out = gi.dress_panel_from_image(SimpleNamespace(is_dirty=False), storage,
                                     WL, CARN, sc.scene_id, bare.panel_id,
@@ -132,7 +138,9 @@ def test_drop_never_clobbers_the_authors_words(storage, monkeypatch):
     fresh = storage.read_object(Panel, out.primary_key)
     assert fresh.name == "The Gatekeeper", "the author's name stands"
     assert fresh.description == "Edda at the gate, lantern high.", \
-        "the author's words are never clobbered"
+        "the author's brief is never clobbered"
+    assert fresh.beat == "Edda lifts the lantern.", \
+        "nor is the author's beat"
     assert fresh.aspect == FrameLayout.PORTRAIT and fresh.shape_locked, \
         "the ART side still dresses: shape taken from the image and locked"
 
@@ -291,3 +299,56 @@ def test_look_pencils_save_directly_never_hire_the_editor():
     block = el[i:i + 1600]
     assert "_input_intercept" in block, "with a setter, the conversation is the modal"
     assert "post_user_message" not in block, "…and no agent is hired for it"
+
+
+def test_a_panel_with_a_brief_but_no_beat_still_gets_one(storage, monkeypatch):
+    """THE CONFUSION THIS FIXES: dropped panels ended up with a brief and
+    NO beat, so they read as blank in the book — the beat is the face a
+    panel shows at the BEATS altitude.  A drop onto a panel that already
+    has a brief must still ask the picture for its beat."""
+    import gui.issue as gi
+    _sync_board(monkeypatch, name="Machine Name",
+                description="machine brief", beat="Ezra freezes at the flap.")
+    sc, bare = _bare_panel(storage)
+    bare = storage.read_object(Panel, bare.primary_key)
+    bare.name = "The Gatekeeper"
+    bare.description = "Edda at the gate, lantern high."   # a brief, no beat
+    bare.beat = ""
+    storage.update_object(bare)
+
+    out = gi.dress_panel_from_image(SimpleNamespace(is_dirty=False), storage,
+                                    WL, CARN, sc.scene_id, bare.panel_id,
+                                    _png_event(900, 900, "gate.png"))
+    fresh = storage.read_object(Panel, out.primary_key)
+    assert fresh.beat == "Ezra freezes at the flap.", \
+        "the picture wrote the missing beat"
+    assert fresh.description == "Edda at the gate, lantern high.", \
+        "…and left the brief the author already had"
+
+
+def test_the_panels_words_are_named_the_beat_and_the_brief():
+    """One name per field, everywhere: a panel's short form is THE BEAT —
+    it was called 'the script', which is what a STORY has, and that is
+    where the confusion came from — and its long form is THE BRIEF.
+    ('script' still means a story's or a scene's words, and still says so
+    there; only the panel's label changed.)"""
+    book = open("gui/issue.py").read()
+    page = open("gui/panel.py").read()
+    table = open("gui/light_table.py").read()
+
+    assert 'markdown_field_editor(state, "beat", panel.beat)' in page, \
+        "the panel page labels the field by its own name"
+    assert "Edit the beat…" in book, "so does the tile menu"
+    assert "the beat for panel" in book, "and so does the ask to the coauthor"
+
+    # the old panel-level names are gone from every room
+    for wrong, where in (
+            ("Edit the script…", book),
+            ("the script for panel", book),
+            ('"script", panel.beat', page),
+            ("pencil its script in", book),
+            ("acetates from the script", book),
+            ("rebuild from the script", book.lower()),
+            ("from the script:", table),
+            ("Write the script or visual description", table)):
+        assert wrong not in where, f"the panel's words are still called a script: {wrong!r}"

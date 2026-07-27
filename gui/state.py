@@ -191,6 +191,9 @@ class APPState:
             The cleared details to facilitate repopulation if needed.
         """
         logger.trace("Clearing details")
+        # a cleared pane takes its live repainter with it — whatever paints
+        # next installs its own (or leaves none, and refreshes the old way)
+        self._live_repaint = None
         self.details.clear()
         return self.details
 
@@ -406,6 +409,16 @@ class APPState:
         except Exception as e:
             logger.debug(f"URL sync skipped: {e}")
 
+    def live_repaint(self, painter, key) -> None:
+        """A view that can repaint ITSELF registers here.  While the same
+        thing stays selected, refresh_details redraws only that view's own
+        subtree instead of tearing the whole pane down — the room around it
+        (masthead, dial, scroll position) never flinches."""
+        self._live_repaint = (painter, key)
+
+    def _repaint_key(self):
+        return tuple((s.kind.value, s.id) for s in self.selection)
+
     def refresh_details(self):
         logger.trace("Refreshing details")
         logger.debug(f"SELECTION:{self.selection}")
@@ -415,6 +428,16 @@ class APPState:
             ui.run_javascript("document.querySelectorAll('.q-tooltip').forEach(t => t.remove());")
         except Exception:
             pass
+        # THE MINIMAL REFRESH: same thing selected, and the view on screen
+        # knows how to redraw itself — let it, and leave the rest standing
+        live = getattr(self, '_live_repaint', None)
+        if live is not None and live[1] == self._repaint_key():
+            try:
+                live[0]()
+                return
+            except Exception as ex:
+                logger.warning(f"live repaint failed, falling back to a full redraw: {ex}")
+                self._live_repaint = None
         # These imports are here to avoid circular imports
         from gui.style import view_style
         from gui.series import view_series

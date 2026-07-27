@@ -593,12 +593,15 @@ if (!window._roughDragInit) {
     const host = target.closest('.q-card, .mosaic-card, .create-drop, .table-drop-zone, .insert-drop-sheet, .panel-drop-zone, .drop-card');
     return host ? host.querySelector('.q-uploader') : null;
   };
-  // the visible outline goes on the element the user sees: the uploader
-  // when it's the face of the zone, the host row when the uploader hides
+  // the visible outline goes on the element the user SEES.  An uploader
+  // that lies invisibly over its host (a placeholder panel, a full page)
+  // cannot show a highlight at all — opacity 0 hides the outline too — so
+  // the host wears it: the tile or the sheet lights up green, and every
+  // drop target answers the drag the same way.
   const dropFaceFor = (target) => {
     const zone = uploaderFor(target);
     if (!zone) return null;
-    const host = zone.closest('.table-drop-zone');
+    const host = zone.closest('.table-drop-zone, .panel-drop-zone, .insert-drop-sheet');
     return host || zone;
   };
   document.addEventListener('dragover', (e) => {
@@ -651,7 +654,17 @@ if (!window._roughDragInit) {
   document.addEventListener('dragover', (e) => {
     if (isFileDrag(e)) e.preventDefault();
   });
+  // A PASTE-UP DRAG IS NOT A FUMBLED FILE DROP: dragging a panel across the
+  // book carries our own payload, never files — the drop belongs to the book
+  // (gui/issue.py), and warning about images here would be a false alarm.
+  const isBookUnit = (e) => {
+    try {
+      return Array.prototype.some.call(e.dataTransfer.types || [],
+        (t) => String(t).toLowerCase() === 'application/x-book-unit');
+    } catch (_err) { return false; }
+  };
   document.addEventListener('drop', (e) => {
+    if (isBookUnit(e)) return;
     if (!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length)) {
       if (uploaderFor(e.target)) refuseDrop(e, 'upload');
       return;
@@ -2496,7 +2509,7 @@ def light_table(state: APPState, panel, scene, setting,
         hint = getattr(panel, 'beat', None) or panel.description or ''
         acetate_direction_dialog(
             f"Pose {name}",
-            (f"Describe the pose — e.g. from the script: “{hint[:120]}…”" if hint
+            (f"Describe the pose — e.g. from the beat: “{hint[:120]}…”" if hint
              else 'Describe the pose, expression and action…'),
             lambda t: pose_figure(character_id, variant_id, t),
             go_label='Pose', go_icon='accessibility_new',
@@ -3539,7 +3552,7 @@ def light_table(state: APPState, panel, scene, setting,
                 beat = (getattr(panel, 'beat', '') or '').strip()
                 brief = f"{beat}\n\n{(panel.description or '').strip()}".strip()
                 if not brief:
-                    ui.notify('Write the script or visual description first — the table is built from the brief.',
+                    ui.notify('Write the beat or the brief first — the table is built from them.',
                               type='warning')
                     return
                 # THE MINIMUM BAR: enough here to stage a rough?  If not, speak
