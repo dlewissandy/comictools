@@ -48,11 +48,15 @@ def view_styled_image(
     style: ComicStyle = style
     
     def get_selection():
-        img = variant.images[style_id]
-        return img
-    
-    def set_selection(id: str):
-        variant.images[style_id] = id
+        return (variant.images or {}).get(style_id, None)
+
+    def set_selection(id: str | None):
+        if variant.images is None:
+            variant.images = {}
+        if id is None:
+            variant.images.pop(style_id, None)
+        else:
+            variant.images[style_id] = id
         storage.update_object(data = variant)
         state.is_dirty = True
 
@@ -80,6 +84,7 @@ def view_styled_image(
             get_images=get_images,
             upload_image=lambda name, data, mime_type: storage.upload_image(StyledVariant(style_id=style_id, series_id=series_id, character_id=character_id, variant_id=variant_id, image_id=""), name=name, data=data, mime_type=mime_type),
             include_render_button=False,
+            delete_image=storage.delete_image,
             aspect_ratio="3/2"
         )
     

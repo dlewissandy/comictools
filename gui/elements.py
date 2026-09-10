@@ -267,6 +267,7 @@ def full_width_image_selector_grid(
     include_render_button: bool = True,
     include_edit_button: bool = True,
     uploader: Optional[Callable[[UploadEventArguments], None]] = None,
+    delete_image: Optional[Callable[[str], None]] = None,
     ):
     """
     Create a grid of full-width image selectors.
@@ -277,6 +278,10 @@ def full_width_image_selector_grid(
         get_images: A function to get the list of image locators.
         get_selection: A function to get image locator of the current selection.
         set_selection: A function to set the current selection.
+        delete_image: A function that strikes one image locator into the
+            wastebasket.  Where it is given, every card wears a 🗑 in its
+            corner that strikes THAT picture; where it is not, the grid
+            carries no delete at all.
         title: The title for the image selector grid.
     """
     def on_upload(e: UploadEventArguments):
@@ -292,6 +297,8 @@ def full_width_image_selector_grid(
     if not uploader:
         uploader = on_upload
 
+    striker = include_delete_button and delete_image is not None
+
     def render_image_cards(state, get_images, get_selection, set_selection, cardwall, aspect_ratio="1/1"):
         all_images = get_images()
         with cardwall:
@@ -302,6 +309,23 @@ def full_width_image_selector_grid(
                     render_image_cards(state, get_images=get_images, get_selection=get_selection, set_selection=set_selection, cardwall=cardwall, aspect_ratio=aspect_ratio)
 
 
+                def strike_card(image: str):
+                    # THE TRASH RIDES THE PICTURE: the glyph sits ON the image
+                    # it strikes, the same one-click wastebasket the prop and
+                    # outfit cards carry.  Nothing has to be picked first and
+                    # no coauthor is hired to guess what 'the currently
+                    # selected one' meant — the author strikes what they see.
+                    delete_image(image)
+                    if get_selection() == image:
+                        set_selection(None)
+                    cardwall.clear()
+                    render_image_cards(state, get_images=get_images, get_selection=get_selection,
+                                       set_selection=set_selection, cardwall=cardwall,
+                                       aspect_ratio=aspect_ratio)
+                    from gui.light_table import table_receipt
+                    table_receipt(state, f"🗑 struck the {image_kind_name} "
+                                         f"`{os.path.basename(image)}` — it waits in the wastebasket")
+
                 card = ui.card().classes(TAILWIND_CARD).style(f'aspect-ratio: {aspect_ratio}').on('click', lambda _,image=image: on_click(image))       
                 card.classes('relative overflow-visible')
                 with card:
@@ -311,6 +335,14 @@ def full_width_image_selector_grid(
                         ui.image(source=image).style(f'top-padding: 0; bottom-padding:0; aspect-ratio: {aspect_ratio};')
                         if image == current_selection:
                             ui.badge('✓', color='green').props('floating').classes('absolute top-0 right-0 z-10').style('aspect-ratio: 1/1;')
+                        if striker:
+                            # the far corner from the ✓, so a picked image
+                            # still wears both its marks
+                            ui.button(icon='delete_outline').props('flat round dense size=xs') \
+                                .classes('absolute top-0 left-0 z-10') \
+                                .style('background: rgba(255,255,255,.72);') \
+                                .tooltip(f"Strike this {image_kind_name} — it waits in the wastebasket") \
+                                .on('click.stop', lambda _, image=image: strike_card(image))
                     else:
                         ui.label(f"Image {image} not found.").style('color: red;')
             uploader_card(
@@ -337,8 +369,6 @@ def full_width_image_selector_grid(
             crud_button(kind=CrudButtonKind.UPDATE, action=lambda _: open_editor())
         if include_render_button:
             crud_button(kind=CrudButtonKind.RENDER, action = lambda _: post_user_message(state, f"I would like to render the {image_kind_name}."))
-        if include_delete_button:
-            crud_button(kind=CrudButtonKind.DELETE, action=lambda _: post_user_message(state, f"I would like to delete the currently selected {image_kind_name}."))
 
     all_images = get_images()
     logger.debug(f"all_images: {all_images}")

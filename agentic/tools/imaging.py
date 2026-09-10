@@ -46,7 +46,8 @@ def generate_object_image(
     image_quality: IMAGE_QUALITY = IMAGE_QUALITY.HIGH,
     image_mask: Optional[str] = None,
     name: str = "generated_image",
-    background: Optional[str] = None
+    background: Optional[str] = None,
+    input_fidelity: Optional[str] = None
     ) -> str:
     """
     Generate an image for the given object using the provided prompt.
@@ -82,7 +83,8 @@ def generate_object_image(
             mask=image_mask,
             size=dims,
             quality=image_quality,
-            background=background
+            background=background,
+            input_fidelity=input_fidelity
         )
 
     logger.debug("Uploading generated image to storage.")
@@ -277,24 +279,36 @@ def _compose_table_rough(storage, board, scene) -> str | None:
     for key, path in (board.figure_images or {}).items():
         if key.startswith('element/') and path and os.path.exists(path) and on(key):
             layers.append((key, path, {"x": 50, "y": 0, "h": 45, "z": 40}))
-    # a reworked take laid down as the plate is authored content too — even
-    # with no figure acetates over it, it IS the rough
-    plate = (board.figure_images or {}).get('background/plate')
-    if not layers and not (plate and os.path.exists(plate) and on('background')):
-        return None
-
-    from helpers.compositor import base_canvas, paste_acetates, collect_letters, paste_letters
+    from helpers.compositor import (base_canvas, paste_acetates, collect_letters,
+                                    paste_letters, PLATE_KEY, PLATE_DEFAULTS)
     from helpers.stitcher import laid_aspect
+    # THE PLATE IS A LAYER, exactly as the table draws it — scaled and placed by
+    # its own blocking, not cover-cropped into the base.  A rough that ignored
+    # it showed the book a framing the author never chose.  A reworked take laid
+    # down as the plate is authored content too: even with no figure acetates
+    # over it, it IS the rough.
+    src, _ = _resolve_layer_source(board, scene, storage, board.series_id, 'background')
+    if src and on('background'):
+        layers.append((PLATE_KEY, src, dict(PLATE_DEFAULTS)))
+    # A PAGE OF TEXT BOXES IS A PAGE.  Boxes are the page's own art, so they
+    # compose a rough with no acetate under them.  Balloons and captions are
+    # NOT: a bare panel that merely has letters still reads its brief and
+    # attaches no rough, or a from-brief render would be handed a picture of
+    # its own lettering as a reference.
+    from helpers.compositor import collect_text_boxes
+    if not layers and not collect_text_boxes(board):
+        return None
+    _letters = collect_letters(board)
+
     # THE ROUGH IS THE PAGE'S SHAPE: composite at the shape the layout gave this
     # panel (the flow may have flexed it), so the inked rough fills its cell
     _ba = laid_aspect(storage, board).value
-    src, _ = _resolve_layer_source(board, scene, storage, board.series_id, 'background')
-    base = base_canvas(_ba, src if (src and on('background')) else None)
+    base = base_canvas(_ba, None)
     paste_acetates(base, _ba,
                    [(path, {**dflt, **(blk.get(key) or {})}) for key, path, dflt in layers])
     # the author's blocked letters ride the rough too, so the inker sees
     # where the balloons and captions land (placeholders never composite)
-    paste_letters(base, _ba, collect_letters(board))
+    paste_letters(base, _ba, _letters)
 
     figures_dir = os.path.join(os.path.dirname(obj_to_imagepath(obj=board, base_path=storage.base_path)), "figures")
     os.makedirs(figures_dir, exist_ok=True)
@@ -485,8 +499,12 @@ def _generate_cover_image_body(wrapper, series_id: str, issue_id: str, cover_id:
     # THE ROUGH IS THE PENCILS: when the author blocked acetates on the
     # cover's light table, composite them and hand them to the cover artist.
     rough_ref = _compose_table_rough(storage, cover, None)
+    _rough_fidelity = None
     if rough_ref:
         reference_image_locators.insert(0, rough_ref)
+        # BINDING, NOT ADVISORY — see the panel path: calling the rough
+        # AUTHORITATIVE in words does not survive the model's own priors.
+        _rough_fidelity = "high"
         background_guidance = (
             "The FIRST reference image is the author's ROUGH of this cover — the exact "
             "composition assembled on the light table.   It is AUTHORITATIVE and OVERRIDES the "
@@ -552,6 +570,7 @@ style above so nothing looks pasted in.
                 prompt=prompt,
                 size=frame_layout_to_dims(cover.aspect),
                 reference_images=reference_image_locators,
+                input_fidelity=_rough_fidelity,
             )
         else:
             logger.debug(f"invoking generator with prompt {prompt}")
@@ -897,8 +916,19 @@ def create_styled_image_body(state, series_id: str, character_id: str,
     # when an ANCHOR set is named (an 'artist', or the lead of a one-hand
     # pass), those characters define the hand; otherwise any two inked
     # castmates do
-    _others = storage.read_all_objects(CharacterModel, {"series_id": series_id})
-    if peer_anchor_ids:
+    # THE STYLE DEFINES THE HAND: the style's own character exemplar is the
+    # reference figure every sheet is held to (exactly what its docstring
+    # promises).  When it exists it REPLACES the castmate anchors — so an edit
+    # to the style reaches the whole cast on re-ink, instead of every render
+    # being pinned to last week's sheets.  Castmates only define the hand for
+    # a style that has no exemplar yet.
+    style_hand = (style.image or {}).get("character") if isinstance(style.image, dict) else None
+    if style_hand and not os.path.exists(style_hand):
+        logger.warning(f"style exemplar missing on disk, falling back to castmates: {style_hand}")
+        style_hand = None
+
+    _others = [] if style_hand else storage.read_all_objects(CharacterModel, {"series_id": series_id})
+    if peer_anchor_ids and _others:
         _rank = {cid: i for i, cid in enumerate(peer_anchor_ids)}
         _others = sorted((o for o in _others if o.character_id in _rank),
                          key=lambda o: _rank[o.character_id])
@@ -914,7 +944,16 @@ def create_styled_image_body(state, series_id: str, character_id: str,
             peers.append((other.name, ov.images[style_id]))
         if len(peers) >= 2:
             break
-    if peers:
+    if style_hand:
+        reference_images.append(style_hand)
+        prompt += ("\n\n## THE STYLE'S HAND (last reference image)\n"
+                   "The final reference image is this STYLE'S OWN reference figure — "
+                   "the definition of the hand every sheet in this book is drawn by.  "
+                   "Match it exactly: the same linework and mark-making, the same "
+                   "visible pencil work, the same inking, palette, shading, level of "
+                   "detail and rendering.  It is a DIFFERENT PERSON: take ONLY the "
+                   "drawing style from it, never the face, hair, build or wardrobe.")
+    elif peers:
         reference_images.extend(p for _n, p in peers)
         who = ", ".join(n for n, _p in peers)
         prompt += (f"\n\n## THE CAST'S SHARED HAND (last reference image(s))\n"
@@ -1128,7 +1167,7 @@ def _create_art_style_example_image_sync(
     # Serialize the descripiton of the style
     style_info = format_comic_style(
         include_bubble_styles=False,
-        include_character_style=False,
+        include_character_style=True,
         style=style,
         heading_level=2
 
@@ -1159,7 +1198,12 @@ def _create_art_style_example_image_sync(
         reference_images=[REFERENCE_IMAGE]
     )
 
-    # Update the variant with the new image locator
+    # Update the variant with the new image locator.  A style that has never
+    # held an example carries image=None — assign into it and the render dies
+    # AFTER the PNG is already on disk, orphaning it.  Every other example
+    # writer guards; this one must too.
+    if not isinstance(style.image, dict):
+        style.image = {}
     style.image["art"] = locator
     storage.update_object(data=style)
 
@@ -2678,8 +2722,16 @@ def _generate_panel_image_body(wrapper, series_id: str, issue_id: str, scene_id:
     # THE ROUGH IS THE PENCILS: when the author blocked acetates on the light
     # table, composite them and hand the inker the actual image to finish.
     rough_ref = _compose_table_rough(storage, panel, scene)
+    _rough_fidelity = None
     if rough_ref:
         reference_images.insert(0, rough_ref)
+        # THE ROUGH IS BINDING, NOT ADVISORY.  The prompt below calls it
+        # AUTHORITATIVE, but words alone lose to the model's own priors — a
+        # guitar worn upside down comes back the normal way up, a one-off bass
+        # comes back generic.  input_fidelity anchors the FIRST reference, and
+        # the rough IS first, so the arrangement the author blocked on the
+        # light table is the arrangement that gets inked.
+        _rough_fidelity = "high"
         ref_guidance = """The FIRST reference image is the author's ROUGH of this panel — the exact
 composition they assembled on the light table.   It is AUTHORITATIVE and OVERRIDES the
 written description below for composition: draw EXACTLY the figures and elements it shows,
@@ -2761,6 +2813,7 @@ flatten everything to the single style below so nothing looks pasted in from ano
         # it), so the art fills its cell instead of being letterboxed/cropped
         aspect_ratio=_render_aspect,
         image_quality=IMAGE_QUALITY.HIGH,
+        input_fidelity=_rough_fidelity,
         name=f"{panel_id}-render",
     )
 

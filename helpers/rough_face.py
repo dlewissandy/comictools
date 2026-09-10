@@ -24,7 +24,10 @@ def rough_signature(board, scene=None) -> str | None:
     def on(key, default=1):
         return bool((blk.get(key) or {}).get('on', default))
 
-    parts = [board.aspect.value]
+    from helpers.compositor import COMPOSITE_VERSION
+    # the MATH is part of the stamp: a face composed by older rules must not
+    # survive a change to how the table composites
+    parts = [f"c{COMPOSITE_VERSION}", board.aspect.value]
     live = False
     for key, path in sorted((board.figure_images or {}).items()):
         if not (path and os.path.exists(path) and on(key)):
@@ -34,13 +37,17 @@ def rough_signature(board, scene=None) -> str | None:
             parts.append(f"{key}={os.path.basename(path)}@{os.path.getmtime(path):.0f}")
         except OSError:
             parts.append(f"{key}={os.path.basename(path)}")
-    if not live:
+    # A PAGE OF WORDS COUNTS AS WORK ON THE TABLE: a full page of text boxes
+    # has no acetate under it and is still the page's face.
+    if not live and not (getattr(board, 'page_text', '') or '').strip():
         return None
     parts.append(json.dumps(blk, sort_keys=True, default=str))
     for d in (getattr(board, 'dialogue', None) or []):
         parts.append(f"d:{d.text}")
     for n in (getattr(board, 'narration', None) or []):
         parts.append(f"n:{n.text}")
+    if getattr(board, 'page_text', None):
+        parts.append(f"t:{board.page_text}")
     if scene is not None:
         parts.append(f"set:{getattr(scene, 'setting_id', None)}|{getattr(scene, 'style_id', None)}")
     return hashlib.md5("\n".join(parts).encode()).hexdigest()[:16]

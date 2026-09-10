@@ -12,6 +12,20 @@ Render a multi-angle character model of Edda Lumen using the following informati
 # Artistic Style
 {style_description}
 
+# DRAWN IN THE STYLE
+This is a model sheet DRAWN IN THE STYLE ABOVE, not clean reference lineart.  The
+style's line quality, mark-making, palette and rendering rules apply here in full
+and are never traded away for tidiness.  If the style calls for a visible pencil
+underdrawing, searching strokes, open contours or deliberate overshoot, they MUST
+appear on this sheet too.  If the style calls for a reduced or non-local palette,
+use it here rather than naturalistic local color.  Smooth, uniform, perfectly
+enclosed outlines are wrong wherever the style asks for searching ones.
+
+The neutral stance and the consistency requirements below govern POSE, LAYOUT and
+the character's IDENTITY across views — what is drawn.  They never govern HOW it is
+drawn.  Consistency means the same character, wardrobe and colors in every view; it
+does not mean cleaner or more precise linework.
+
 # Guidelines
 * The image must have a landscape aspect ratio.
 * First row (75% of the image height), THREE poses of the character model:

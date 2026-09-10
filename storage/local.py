@@ -51,7 +51,7 @@ SIDECAR_FIELDS: dict[str, dict[str, str]] = {
     "SceneModel":       {"story": "scene.md", "blocking": "blocking.md"},
     "Panel":            {"description": "brief.md"},
     "Cover":            {"description": "brief.md"},
-    "Insert":           {"description": "brief.md"},
+    "Insert":           {"description": "brief.md", "page_text": "page-text.md"},
     "ArtBoard":         {"description": "brief.md"},
     "Publisher":        {"description": "description.md", "logo": "logo.md"},
     "Series":           {"description": "description.md"},

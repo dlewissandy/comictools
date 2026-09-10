@@ -363,6 +363,15 @@ def init_layout(logger):
                            font-family: 'Comic Sans MS', 'Chalkboard SE', 'Comic Neue', sans-serif;
                            width: max-content; line-height: 1.3;
                            white-space: normal; }
+        /* A TEXT BOX IS A RECTANGLE THE AUTHOR DRAWS.  Unlike a caption, which
+           grows to fit its words, a box has a width and a height set
+           independently and the words flow INSIDE it — so it never sizes to
+           content and never spills past its own edge. */
+        .rough-textbox { position: absolute; box-sizing: border-box;
+                         border-radius: 2px; padding: .6em .7em;
+                         font-family: 'Comic Sans MS', 'Chalkboard SE', 'Comic Neue', sans-serif;
+                         line-height: 1.3; white-space: pre-wrap; overflow: hidden;
+                         max-width: none; width: auto; }
         /* RECEIPTS ARE PAPER SLIPS: stamped with the bench they came from */
         /* THE STUDIO WALL: ribbons and ghost doors */
         .board-ribbon { position: absolute; top: 6px; left: -4px; z-index: 5;

@@ -106,7 +106,7 @@ def view_style(state: APPState):
                 state=state,
                 image_kind_name="art style image",
                 get_images = lambda example=example: storage.list_images(example),
-                get_selection=lambda: style.image["art"] if isinstance(style.image, dict) else None,
+                get_selection=lambda: style.image.get("art", None) if isinstance(style.image, dict) else None,
                 set_selection=lambda img_id: set_image(image_locator=img_id, example_type="art"),
                 upload_image=lambda name, data, mime_type: storage.upload_image(
                     obj=example,
@@ -114,6 +114,7 @@ def view_style(state: APPState):
                     data=data,
                     mime_type=mime_type
                 ),
+                delete_image=storage.delete_image,
                 aspect_ratio="3/2"
             )
         
@@ -143,6 +144,7 @@ def view_style(state: APPState):
                     name=name,
                     data=data,
                     mime_type=mime_type),
+                delete_image=storage.delete_image,
                 aspect_ratio="3/2"
             )
 
@@ -167,7 +169,7 @@ def view_style(state: APPState):
                             state=state,
                             image_kind_name=f"{k} style example image",
                             
-                            get_selection=lambda k=k: style.image.get(k.lower().replace("_", "-"),None),
+                            get_selection=lambda k=k: style.image.get(k.lower().replace("_", "-"), None) if isinstance(style.image, dict) else None,
                             set_selection=lambda img_id, example_type=k: set_image(image_locator=img_id, example_type=example_type),
                             get_images=lambda example=example: storage.list_images(example),
                             upload_image=lambda name, data, mime_type, k=k, example=example: storage.upload_image(
@@ -175,6 +177,7 @@ def view_style(state: APPState):
                                 name=name,
                                 data=data,
                                 mime_type=mime_type),
+                            delete_image=storage.delete_image,
                             aspect_ratio="1/1",
                             columns=2,
                             header_size=3

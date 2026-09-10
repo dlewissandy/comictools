@@ -815,6 +815,96 @@ async def test_style_rename_rides_the_conversation(user: User) -> None:
     assert storage.read_object(ComicStyle, {"style_id": st.style_id}).name == st.name
 
 
+# a real 1x1 PNG — upload_binary_image sniffs the magic to name the file
+_ONE_PIXEL_PNG = (
+    b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+    b'\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xff\xff?'
+    b'\x00\x05\xfe\x02\xfe\r\xefF\xb8\x00\x00\x00\x00IEND\xaeB`\x82')
+
+
+@pytest.mark.module_under_test(main)
+@pytest.mark.asyncio
+async def test_the_trash_rides_the_picture(user: User) -> None:
+    """THE TRASH RIDES THE PICTURE: every image card wears its own 🗑 in the
+    corner, the same one-click wastebasket the prop and outfit cards carry.
+    Nothing has to be picked first and no coauthor is hired to guess what
+    'the currently selected one' meant — the author strikes what they see,
+    and only that one moves.  (And a style whose record names no 'art' yet
+    still opens: the grid used to subscript that key and raise the moment
+    there was a file to draw.)"""
+    main.LocalStorage = _TmpStorage
+    from schema import ComicStyle, Publisher, StyleExample
+    storage = _TmpStorage()
+    st = sorted(storage.read_all_objects(ComicStyle), key=lambda s: s.name)[-1]
+    pub = storage.read_all_objects(Publisher)[0]
+    was = st.image
+    example = StyleExample(style_id=st.style_id, example_type="art",
+                           image_id="art", mime_type="image/png")
+    keep = storage.upload_binary_image(example, _ONE_PIXEL_PNG)
+    doomed = storage.upload_binary_image(example, _ONE_PIXEL_PNG)
+
+    sel = [{"name": "Publishers", "id": None, "kind": "all-publishers"},
+           {"name": pub.name, "id": pub.publisher_id, "kind": "publisher"},
+           {"name": st.name, "id": st.style_id, "kind": "style"}]
+    json.dump({"selection": sel, "messages": [], "dark_mode": False},
+              open(gui_state.STATE_FILEPATH, "w"))
+
+    def click(btn):
+        # the glyph binds 'click.stop' — nicegui keeps the modifier on the type
+        for ev in btn._event_listeners.values():
+            if ev.type.split(".")[0] == "click":
+                btn._handle_event({"handler_id": ev.id, "listener_id": ev.id, "args": {}})
+
+    def strike_glyph(locator):
+        """The wastebasket glyph riding the card that shows THIS picture."""
+        for e in user.client.elements.values():
+            if e.__class__.__name__ != "Button":
+                continue
+            if getattr(e, "props", {}).get("icon") != "delete_outline":
+                continue
+            card = next(iter(e.ancestors()), None)
+            if card is None:
+                continue
+            if any(os.path.basename(locator) in str(getattr(d, "props", {}).get("src", ""))
+                   for d in card.descendants()):
+                return e
+        return None
+
+    # NOTHING PICKED — the record names no 'art' at all, and the room still
+    # opens and still strikes the picture the author points at
+    st.image = {"character": None}
+    storage.update_object(st)
+    await user.open(_url_for(sel))
+    await user.should_see(st.name.title())
+
+    glyph = strike_glyph(doomed)
+    assert glyph is not None, "every picture wears its own wastebasket glyph"
+    click(glyph)
+
+    assert not os.path.exists(doomed), "the picture the glyph rode is gone"
+    assert os.path.exists(keep), "its neighbour was never touched"
+    basket = os.path.join(_tmp, "data", ".trash")
+    manifests = [json.load(open(os.path.join(basket, d, "manifest.json")))
+                 for d in os.listdir(basket)]
+    assert any(m["original_path"] == doomed for m in manifests), \
+        "it waits in the wastebasket, not burned"
+    box = user.find(marker="conversation").elements.pop()
+    assert box.value == "", "no brief was handed to the coauthor"
+
+    # striking the PICKED one clears the pick with it
+    st.image = {"art": keep}
+    storage.update_object(st)
+    await user.open(_url_for(sel))
+    await user.should_see(st.name.title())
+    click(strike_glyph(keep))
+    assert not os.path.exists(keep)
+    fresh = storage.read_object(ComicStyle, {"style_id": st.style_id})
+    assert (fresh.image or {}).get("art") is None, "the pick is cleared with it"
+
+    # leave the shared fixture house as we found it
+    st.image = was
+    storage.update_object(st)
+
 
 def _rendered_tent_panel(storage):
     """The bench tests need a RENDERED panel in the tent scene — the LIVE

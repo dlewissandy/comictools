@@ -58,8 +58,13 @@ def view_panel(state: APPState):
         setting = storage.read_object(Setting, primary_key={
             "series_id": series_id, "setting_id": scene.setting_id})
 
+    # WHO SPEAKS WEARS A NAME: character_id is opaque (a uuid in a modern
+    # house, a slug in an old one) — never print it raw at the reader.
+    from gui.light_table import char_display_name
+
     def format_bubble_style(dialogue: BubbleStyle):
-        return f"**{dialogue.character_id}** ({dialogue.emphasis.value}): {dialogue.text}"
+        who = char_display_name(storage, series_id, dialogue.character_id)
+        return f"**{who}** ({dialogue.emphasis.value}): {dialogue.text}"
 
     def format_narration(narration: Narration) -> str:
         return f"**Narration [{narration.position.value}]** : {narration.text}"

@@ -263,9 +263,54 @@ def test_create_prop_and_setting_from_image_keep_the_exemplar(storage, mock_imag
             f"{kind} keeps the image as its exemplar"
 
 
+def _rendered_base(storage, series_id, style, cid, name):
+    """A character with a rendered base sheet in `style` — a castmate."""
+    import os
+    from schema import CharacterModel, CharacterVariant
+    from PIL import Image
+    storage.create_object(CharacterModel(character_id=cid, series_id=series_id, name=name,
+        description="d"), overwrite=True)
+    v = CharacterVariant(variant_id="base", series_id=series_id, character_id=cid, name="base",
+        description="d", race="r", gender="g", age="a", height="h", attire="",
+        behavior="b", appearance="ap", images={})
+    storage.create_object(v, overwrite=True)
+    d = os.path.join(str(storage.base_path), "series", series_id, "characters", cid,
+                     "variants", "base", "images", style)
+    os.makedirs(d, exist_ok=True)
+    art = os.path.join(d, "sheet.jpg"); Image.new("RGB", (60, 40), (20, 30, 40)).save(art)
+    v.images = {style: art}; storage.update_object(v)
+    return art
+
+
+def test_style_exemplar_is_the_hand_when_it_has_one(storage, mock_imaging):
+    """THE STYLE DEFINES THE HAND.  When the style carries its own character
+    exemplar, THAT is the single anchor — castmates are not passed at all, so
+    an edit to the style reaches the whole cast on re-ink instead of every
+    sheet being pinned to last week's sheets."""
+    import os
+    from types import SimpleNamespace
+    from schema import ComicStyle
+    from agentic.tools.imaging import create_styled_image_body
+    WL = "wonders-of-the-witchlight"
+    st_obj = storage.read_all_objects(ComicStyle)[0]
+    style = st_obj.style_id
+    hand = (st_obj.image or {}).get("character")
+    assert hand and os.path.exists(hand), "fixture style carries a character exemplar"
+
+    peer_art = _rendered_base(storage, WL, style, "castmate-a", "Castmate A")
+    _rendered_base(storage, WL, style, "hero-x", "Hero X")
+    st = SimpleNamespace(storage=storage, selection=[], is_dirty=False)
+    create_styled_image_body(st, WL, "hero-x", "base", style)
+    kind, prompt, refs = mock_imaging[-1]
+    assert hand in refs, "the style's own figure anchors the hand"
+    assert peer_art not in refs, "castmates step aside for the style's exemplar"
+    assert "THE STYLE'S HAND" in prompt
+
+
 def test_cast_castmates_anchor_the_shared_hand(storage, mock_imaging):
     """Inking a character passes already-inked castmates (same style) as a
-    shared-hand reference — the whole cast is drawn by one artist."""
+    shared-hand reference — the whole cast is drawn by one artist.  This is
+    the FALLBACK: it applies only to a style with no exemplar of its own."""
     import os
     from types import SimpleNamespace
     from schema import CharacterModel, CharacterVariant
@@ -273,24 +318,15 @@ def test_cast_castmates_anchor_the_shared_hand(storage, mock_imaging):
     from storage.filepath import obj_to_imagepath
     from PIL import Image
     WL = "wonders-of-the-witchlight"
-    style = storage.read_all_objects(__import__("schema", fromlist=["ComicStyle"]).ComicStyle)[0].style_id
+    from schema import ComicStyle
+    st_obj = storage.read_all_objects(ComicStyle)[0]
+    style = st_obj.style_id
+    # no exemplar on this style — that is what hands the job to the castmates
+    st_obj.image = {k: v for k, v in (st_obj.image or {}).items() if k != "character"}
+    storage.update_object(st_obj)
 
-    def _rendered_base(cid, name):
-        storage.create_object(CharacterModel(character_id=cid, series_id=WL, name=name,
-            description="d"), overwrite=True)
-        v = CharacterVariant(variant_id="base", series_id=WL, character_id=cid, name="base",
-            description="d", race="r", gender="g", age="a", height="h", attire="",
-            behavior="b", appearance="ap", images={})
-        storage.create_object(v, overwrite=True)
-        d = os.path.join(str(storage.base_path), "series", WL, "characters", cid,
-                         "variants", "base", "images", style)
-        os.makedirs(d, exist_ok=True)
-        art = os.path.join(d, "sheet.jpg"); Image.new("RGB", (60, 40), (20, 30, 40)).save(art)
-        v.images = {style: art}; storage.update_object(v)
-        return art
-
-    peer_art = _rendered_base("castmate-a", "Castmate A")
-    _rendered_base("hero-x", "Hero X")   # the one we ink; give it a base too
+    peer_art = _rendered_base(storage, WL, style, "castmate-a", "Castmate A")
+    _rendered_base(storage, WL, style, "hero-x", "Hero X")   # the one we ink
     st = SimpleNamespace(storage=storage, selection=[], is_dirty=False)
     create_styled_image_body(st, WL, "hero-x", "base", style)
     kind, prompt, refs = mock_imaging[-1]

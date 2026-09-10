@@ -8,11 +8,29 @@ import os
 
 DIMS = {"landscape": (1536, 1024), "portrait": (1024, 1536), "square": (1024, 1024)}
 PAPER = (250, 246, 236, 255)
+# Past this many pixels a resized acetate is windowed to the frame (above).
+_RESIZE_BUDGET = 32_000_000
+
+
+# THE PLATE IS AN ACETATE, NEVER A BASE.  The light table renders the
+# background through the same acetate loop as every figure and prop, so every
+# composite has to as well or the book shows a plate the author never placed.
+# These are the table's own defaults for it (gui/light_table.py) — it sits at
+# the bottom of the stack and starts full-frame.
+PLATE_KEY = 'background/plate'
+# Bump when the composite MATH changes, so caches keyed on a board's contents
+# (helpers/rough_face) rebuild instead of serving a face composed by old rules.
+COMPOSITE_VERSION = 2
+PLATE_DEFAULTS = {"x": 50, "y": 0, "h": 100, "z": -9}
 
 
 def base_canvas(aspect: str, background: str | None, transparent: bool = False):
-    """The board's base: the background scaled-to-cover and center-cropped,
-    else blank paper (or full transparency for merge-downs with no plate)."""
+    """The board's base: blank paper, or full transparency for a merge-down.
+
+    NOT THE PLACE FOR A PLATE.  `background` here is scaled-to-cover and
+    center-cropped, which throws away the blocking the author dragged; the
+    background belongs in the acetate list with PLATE_DEFAULTS instead.  No
+    board composite passes it — see PLATE_KEY above."""
     from PIL import Image
     W, H = DIMS[aspect]
     if background and os.path.exists(background):
@@ -37,6 +55,76 @@ def letter_blocks(text: str | None, cap: int = 8) -> list[str]:
     return [b.strip() for b in re.split(r'\n\s*\n', text or '') if b.strip()][:cap]
 
 
+MAX_BALLOONS = 8
+
+
+# A TEXT BOX IS SIZED, NOT MEASURED.  Balloons and captions grow to fit their
+# words; a text box is a rectangle the author draws — width and height set
+# independently, its own colours, its own type size — and the words flow inside
+# it.  One box per blank-line-separated block of the board's `page_text`.
+TEXTBOX_DEFAULTS = {"x": 50.0, "y": 60.0, "w": 84.0, "h": 22.0, "fs": 11.0,
+                    "fill": "#fdf4c6", "ink": "#1c1a17"}
+
+
+def textbox_default_pos(i: int) -> tuple[float, float]:
+    """Fresh boxes stack down the page instead of landing on each other."""
+    h = TEXTBOX_DEFAULTS["h"]
+    return TEXTBOX_DEFAULTS["x"], max(4.0, 96.0 - (i + 1) * (h + 3.0))
+
+
+def rgba(value, fallback=(0, 0, 0, 255)) -> tuple:
+    """A blocking colour ('#rgb', '#rrggbb', '#rrggbbaa') as an RGBA tuple."""
+    t = str(value or "").strip().lstrip("#")
+    if len(t) == 3:
+        t = "".join(c * 2 for c in t)
+    if len(t) == 6:
+        t += "ff"
+    if len(t) != 8:
+        return fallback
+    try:
+        return tuple(int(t[i:i + 2], 16) for i in (0, 2, 4, 6))
+    except ValueError:
+        return fallback
+
+
+
+
+def balloon_default_pos(i: int) -> tuple[float, float]:
+    """WHERE AN UNBLOCKED BALLOON LANDS.  One formula, used by the live rough
+    AND the composite, so a balloon never jumps when it prints.  Four across,
+    then a second bank below — the old `25 + 22*i` walked straight off the
+    canvas past the fourth, which is why balloons used to be capped at four."""
+    col, row = i % 4, i // 4
+    return 18.0 + 21.0 * col, 76.0 - 30.0 * row - (col % 2) * 7.0
+
+
+def collect_text_boxes(board) -> list[dict]:
+    """The board's TEXT BOXES, geometry and colours resolved from its blocking.
+
+    The words live in the `page_text` sidecar (prose belongs in prose files);
+    the blocking carries only what the author dragged: place, width, height,
+    type size and colours.
+    """
+    text = getattr(board, 'page_text', None)
+    if not text:
+        return []
+    blk = getattr(board, 'figure_blocking', None) or {}
+    boxes = []
+    for i, block in enumerate(letter_blocks(text, cap=24)):
+        b = blk.get(f'textbox/{i}') or {}
+        if not b.get('on', 1) or is_placeholder(block):
+            continue
+        dx, dy = textbox_default_pos(i)
+        boxes.append({"kind": "textbox", "text": block,
+                      "x": float(b.get('x', dx)), "y": float(b.get('y', dy)),
+                      "w": float(b.get('w', TEXTBOX_DEFAULTS["w"])),
+                      "h": float(b.get('h', TEXTBOX_DEFAULTS["h"])),
+                      "fs": float(b.get('fs', TEXTBOX_DEFAULTS["fs"])),
+                      "fill": b.get('fill', TEXTBOX_DEFAULTS["fill"]),
+                      "ink": b.get('ink', TEXTBOX_DEFAULTS["ink"])})
+    return boxes
+
+
 def collect_letters(board) -> list[dict]:
     """The board's letters with their table blocking resolved — the same
     defaults the rough displays, so a composite matches what the author saw.
@@ -48,7 +136,12 @@ def collect_letters(board) -> list[dict]:
         # THE MAILBAG's letter blocks are captions; other inserts keep their
         # description as a render BRIEF only — production notes must never
         # print as letters
-        if getattr(board, 'kind', None) == 'mailbag' and getattr(board, 'description', None):
+        # ONE HOME FOR PRINTED WORDS: `page_text` is it.  A mailbag written
+        # before text boxes existed still prints its description as letters —
+        # but the moment the page has page_text, that IS the page's words and
+        # the description goes back to being a render brief like everywhere else.
+        if (getattr(board, 'kind', None) == 'mailbag' and getattr(board, 'description', None)
+                and not (getattr(board, 'page_text', None) or '').strip()):
             blk = getattr(board, 'figure_blocking', None) or {}
             blocks = letter_blocks(board.description)
             step = 84 / max(len(blocks), 1)
@@ -60,8 +153,8 @@ def collect_letters(board) -> list[dict]:
                 letters.append({"kind": "caption", "text": text,
                                 "x": b.get('x', 8), "y": b.get('y', max(88 - i * step, 4)),
                                 "fs": b.get('fs', 11)})
-            return letters + dress
-        return dress
+            return collect_text_boxes(board) + letters + dress
+        return collect_text_boxes(board) + dress
     blk = getattr(board, 'figure_blocking', None) or {}
 
     def b_of(key):
@@ -78,7 +171,7 @@ def collect_letters(board) -> list[dict]:
             dx, dy = defaults(i)
             letters.append({"kind": "caption", "text": n.text,
                             "x": b.get('x', dx), "y": b.get('y', dy), "fs": b.get('fs', 11)})
-    for i, d in enumerate((getattr(board, 'dialogue', None) or [])[:4]):
+    for i, d in enumerate((getattr(board, 'dialogue', None) or [])[:MAX_BALLOONS]):
         b = b_of(f'balloon/{i}')
         if not b.get('on', 1) or is_placeholder(d.text):
             continue
@@ -86,12 +179,13 @@ def collect_letters(board) -> list[dict]:
         speaker = next((b_of(f"{r.character_id}/{r.variant_id}")
                         for r in (getattr(board, 'character_references', None) or [])
                         if r.character_id == d.character_id), {})
-        x = b.get('x', speaker.get('x', 25 + 22 * i))
-        y = b.get('y', 72 - (i % 2) * 14)
+        _dx, _dy = balloon_default_pos(i)
+        x = b.get('x', speaker.get('x', _dx))
+        y = b.get('y', _dy)
         letters.append({"kind": "balloon", "text": d.text, "x": x, "y": y,
                         "fs": b.get('fs', 11), "emphasis": d.emphasis.value,
                         "tx": b.get('tx', x), "ty": b.get('ty', max(y - 14, 2))})
-    return letters + dress
+    return collect_text_boxes(board) + letters + dress
 
 
 def _letter_font(size: int):
@@ -131,6 +225,33 @@ def paste_letters(base, aspect: str, letters: list[dict]) -> None:
         return lines + ([line] if line else [])
 
     for L in letters:
+        if L['kind'] == 'textbox':
+            # THE BOX IS THE SHAPE THE AUTHOR DREW.  Its width and height are
+            # set independently and the words flow INSIDE it — nothing here
+            # measures the text to decide the rectangle.
+            px = max(8, round(float(L.get('fs', 11)) * H / 520))
+            font = _letter_font(px)
+            fill, ink = rgba(L.get('fill'), (253, 244, 198, 255)), rgba(L.get('ink'), INK)
+            bw, bh = W * float(L['w']) / 100, H * float(L['h']) / 100
+            x0 = W * float(L['x']) / 100 - bw / 2      # x is the box's CENTRE
+            y1 = H - H * float(L['y']) / 100           # y is its BOTTOM edge
+            box = (x0, y1 - bh, x0 + bw, y1)
+            if fill[3]:
+                draw.rectangle(box, fill=fill)
+            draw.rectangle(box, outline=ink, width=max(2, px // 8))
+            pad = round(px * 0.6)
+            line_h = round(px * 1.3)
+            lines = []
+            for para in str(L['text']).splitlines():
+                lines.extend(wrap(para, font, bw - 2 * pad) if para.strip() else [""])
+            # words that do not fit are not drawn over the edge — the author
+            # sizes the box or the type until they do
+            room = max(1, int((bh - 2 * pad) // line_h))
+            ty = box[1] + pad
+            for line in lines[:room]:
+                draw.text((box[0] + pad, ty), line, font=font, fill=ink)
+                ty += line_h
+            continue
         emphasis = L.get('emphasis', '')
         # LETTERS PRINT WHAT YOU BLOCK: fs means "px on a 520px-tall canvas"
         # on both sides of the glass; no hidden multipliers — the author
@@ -201,6 +322,38 @@ def paste_letters(base, aspect: str, letters: list[dict]) -> None:
             ty0 += line_h
 
 
+def _apply_clip(img, clip, full=None, off=(0, 0)):
+    """HIDE PART OF AN ACETATE WITHOUT MOVING IT.  `clip` gives the percentage
+    of the acetate to cut from each side — {'t','r','b','l'} — so a figure
+    seated behind a table clips its legs with {'b': 40} and stays exactly where
+    the author put it.  The pixels go transparent; the geometry does not change,
+    which is what keeps the clipped figure from dropping down the frame.
+
+    When `img` is only a WINDOW into the acetate — which is how a tight shot is
+    pasted — `full` gives the whole acetate's size and `off` the window's
+    top-left within it, so the percentages still mean what the author drew."""
+    if not clip:
+        return img
+    from PIL import Image, ImageChops
+    def pct(k):
+        return max(0.0, min(100.0, float(clip.get(k, 0) or 0)))
+    t, r, bo, l = pct('t'), pct('r'), pct('b'), pct('l')
+    if not (t or r or bo or l):
+        return img
+    w, h = full or img.size
+    ox, oy = off
+    x0, x1 = int(round(w * l / 100)) - ox, w - int(round(w * r / 100)) - ox
+    y0, y1 = int(round(h * t / 100)) - oy, h - int(round(h * bo / 100)) - oy
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(img.width, x1), min(img.height, y1)
+    keep = Image.new('L', img.size, 0)
+    if x1 > x0 and y1 > y0:
+        keep.paste(255, (x0, y0, x1, y1))
+    img = img.copy()
+    img.putalpha(ImageChops.multiply(img.getchannel('A'), keep))
+    return img
+
+
 def paste_acetates(base, aspect: str, layers) -> list[tuple]:
     """Paste acetates in z order, exactly as the rough displays them.
 
@@ -213,24 +366,44 @@ def paste_acetates(base, aspect: str, layers) -> list[tuple]:
     W, H = DIMS[aspect]
     boxes = []
     for path, b in sorted(layers, key=lambda pb: pb[1].get('z', 0)):
-        img = Image.open(path).convert('RGBA')
+        src = Image.open(path).convert('RGBA')
         if b.get('flip'):
-            img = img.transpose(Image.FLIP_LEFT_RIGHT)
+            src = src.transpose(Image.FLIP_LEFT_RIGHT)
         th = H * float(b.get('h', 60)) / 100
-        s = th / img.height
-        img = img.resize((max(1, round(img.width * s)), max(1, round(th))))
+        sc = th / src.height
+        rw, rh = max(1, round(src.width * sc)), max(1, round(th))
         cx = W * float(b.get('x', 50)) / 100
         bottom = H - H * float(b.get('y', 0)) / 100
         rot = float(b.get('rot') or 0)
         if rot:
             # CSS rotates around the element's center — pivot the same way:
             # keep the pre-tilt center, expand the canvas so nothing crops
+            img = _apply_clip(src.resize((rw, rh)), b.get('clip'))
             cy = bottom - th / 2
             img = img.rotate(-rot, expand=True, resample=Image.BICUBIC)
             base.paste(img, (round(cx - img.width / 2), round(cy - img.height / 2)), img)
             boxes.append((cx - img.width / 2, cy - img.height / 2,
                           cx + img.width / 2, cy + img.height / 2))
+            continue
+        ix, iy = round(cx - rw / 2), round(bottom - rh)
+        # A TIGHT SHOT PAYS ONLY FOR WHAT LANDS.  Pushed to six frame-heights an
+        # acetate is a 120-megapixel image with a postage stamp of itself on the
+        # canvas, so past a budget resample just the window that shows.  The
+        # window sits on the same integer grid as the whole would have and the
+        # source box is exact, so geometry is identical and the pixels differ
+        # only by resample phase (measured: <=2/255 on pixel noise).
+        vx0, vy0 = max(0, -ix), max(0, -iy)
+        vx1, vy1 = min(rw, W - ix), min(rh, H - iy)
+        if rw * rh > _RESIZE_BUDGET and vx1 > vx0 and vy1 > vy0:
+            img = src.resize((vx1 - vx0, vy1 - vy0),
+                             box=(vx0 * src.width / rw, vy0 * src.height / rh,
+                                  vx1 * src.width / rw, vy1 * src.height / rh))
+            img = _apply_clip(img, b.get('clip'), full=(rw, rh), off=(vx0, vy0))
+            base.paste(img, (ix + vx0, iy + vy0), img)
         else:
-            base.paste(img, (round(cx - img.width / 2), round(bottom - img.height)), img)
-            boxes.append((cx - img.width / 2, bottom - img.height, cx + img.width / 2, bottom))
+            img = _apply_clip(src.resize((rw, rh)), b.get('clip'))
+            base.paste(img, (ix, iy), img)
+        # the box is the WHOLE acetate's geometry, windowed or not — letters and
+        # hit-tests are placed against the figure the author sees.
+        boxes.append((cx - rw / 2, bottom - rh, cx + rw / 2, bottom))
     return boxes

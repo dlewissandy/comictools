@@ -100,5 +100,6 @@ def view_reference_image(
             set_selection=set_selection,
             get_images=get_images,
             include_render_button=False,
+            delete_image=storage.delete_image,
         )
     

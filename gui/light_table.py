@@ -39,6 +39,16 @@ if (!window._roughDragInit) {
     const y = (cy - oy) / scale;
     if (fig.dataset.flip) x = img.naturalWidth - x;
     if (x < 0 || y < 0 || x >= img.naturalWidth || y >= img.naturalHeight) return 0;
+    // A CROPPED-AWAY PIXEL IS NOT THERE.  Hit-testing must agree with what the
+    // eye sees, or a crop leaves an invisible grab area behind it.
+    const cg = k => parseFloat(fig.dataset['clip' + k]) || 0;
+    if (cg('t') || cg('r') || cg('b') || cg('l')) {
+      // x was already mapped into IMAGE space above (the flip line), and the
+      // insets are image-space too — so NO second swap here.
+      const W = img.naturalWidth, Hh = img.naturalHeight;
+      if (x < W * cg('l') / 100 || x > W * (1 - cg('r') / 100)) return 0;
+      if (y < Hh * cg('t') / 100 || y > Hh * (1 - cg('b') / 100)) return 0;
+    }
     const c = window._roughHit || (window._roughHit = document.createElement('canvas'));
     c.width = 1; c.height = 1;
     const ctx = c.getContext('2d', {willReadFrequently: true});
@@ -49,10 +59,43 @@ if (!window._roughDragInit) {
     } catch (err) { return 255; }
   }
 
+  // A TIGHT SHOT IS A BIG ACETATE: pushing a background to six frame-heights
+  // is how you crop into one corner of it, so the ceiling has to clear that.
+  // The compositor only resamples the window that lands, so this costs frame
+  // memory, not acetate memory.
+  const MAXH = 600;
+
   function setH(fig, h) {
     fig.style.height = h + '%';
     const k = parseFloat(fig.dataset.war);
     if (k) fig.style.width = (h * k) + '%';
+  }
+
+  // WHERE A FIGURE MAY SIT — THE CORNER INVARIANT.
+  // At ANY scale, every corner of a figure must be able to meet the matching
+  // corner of the frame.  `x` is the figure's CENTRE and `y` its BOTTOM edge,
+  // so those four alignments are exactly:
+  //     left edge   at 0    ->  x = w / 2
+  //     right edge  at 100  ->  x = 100 - w / 2
+  //     bottom edge at 0    ->  y = 0
+  //     top edge    at 100  ->  y = 100 - h
+  // The bounds ARE those positions, widened to the classic margins so ordinary
+  // figures keep their generous overhang.  Deriving them this way is what makes
+  // the invariant hold by construction: a fixed floor (-80) silently broke it
+  // the moment an acetate could scale past ~180% of the frame.
+  function posBounds(fig) {
+    const FIXED = {xmin: -20, xmax: 120, ymin: -80, ymax: 95};
+    if (!fig || fig.dataset.scale === 'font') return FIXED;   // letters size by font
+    const h = parseFloat(fig.style.height);
+    if (isNaN(h)) return FIXED;
+    const _ws = parseFloat(fig.style.width);   // a text box sets its own
+    const w = isNaN(_ws) ? h * (parseFloat(fig.dataset.war) || 1) : _ws;
+    return {
+      xmin: Math.min(FIXED.xmin, w / 2, 100 - w / 2),
+      xmax: Math.max(FIXED.xmax, w / 2, 100 - w / 2),
+      ymin: Math.min(FIXED.ymin, 0, 100 - h),
+      ymax: Math.max(FIXED.ymax, 0, 100 - h),
+    };
   }
 
   function pickFigure(e) {
@@ -80,6 +123,7 @@ if (!window._roughDragInit) {
     return svg;
   }
   window.roughDrawTails = function () {
+    if (window.roughApplyClips) window.roughApplyClips();
     // LETTERS PRINT WHAT YOU BLOCK: a letter's size is stored in REFERENCE
     // units (px on a 520px-tall canvas — the compositor's own ruler), and
     // the on-screen font is derived from the live canvas height, so the
@@ -169,6 +213,7 @@ if (!window._roughDragInit) {
   function deselect() {
     flushNudge();
     document.querySelectorAll('.rough-sel-box').forEach(b => b.remove());
+    window._selBox = null;
     document.querySelectorAll('.stack-row--sel').forEach(r => r.classList.remove('stack-row--sel'));
     window._roughSel = null;
   }
@@ -182,7 +227,12 @@ if (!window._roughDragInit) {
       h.className = 'rh rh-' + c;
       box.appendChild(h);
     }
-    fig.appendChild(box);
+    box.style.position = 'absolute';
+    box.style.zIndex = '150';
+    box._for = fig;
+    window._selBox = box;
+    (fig.closest('.rough-canvas') || fig).appendChild(box);
+    seatSelBox(fig);
     window._roughSel = fig;
     // ONE SELECTION: the acetate and its stack row are the same thing —
     // selecting on the rough lights the row.  (No scrolling here: this runs
@@ -199,7 +249,7 @@ if (!window._roughDragInit) {
       if (canvas) {
         const p = document.createElement('div');
         p.className = 'rough-placard';
-        p.textContent = 'drag to move (snaps to thirds — Shift skips) · arrows nudge · ⌘-wheel resizes · [ ] or Alt-wheel tilts · ⌘Z takes it back · Esc lets go';
+        p.textContent = 'drag to move (snaps to thirds — Shift skips) · arrows nudge · ⌘-wheel resizes · [ ] tilts · Clip button to crop · ⌘Z takes it back · Esc lets go';
         canvas.appendChild(p);
         const born = performance.now();
         const tick = setInterval(() => {
@@ -264,15 +314,110 @@ if (!window._roughDragInit) {
     window._roughUndo.push({fig, canvas, left: fig.style.left, bottom: fig.style.bottom,
                             height: fig.style.height, width: fig.style.width,
                             fontSize: fig.style.fontSize, rot: fig.dataset.rot || '',
-                            tx: fig.dataset.tx, ty: fig.dataset.ty});
+                            tx: fig.dataset.tx, ty: fig.dataset.ty,
+                            clip: ['t','r','b','l'].map(k => fig.dataset['clip' + k] || '')});
     if (window._roughUndo.length > 60) window._roughUndo.shift();
   }
+  // A LOCK THAT SAYS SO.  A featured take freezes the table — the canvas
+  // refuses every grab and the stack goes pointer-events:none.  Silence reads
+  // as "broken", so the lock answers the first touch and names the way out.
+  function lockedNudge(host) {
+    if (!host || host._lockNudge) return;
+    const p = document.createElement('div');
+    p.className = 'rough-placard';
+    p.textContent = 'Locked to the printed take — press Unlock in the layer stack to edit this board.';
+    p.style.background = '#b71c1c';
+    p.style.color = '#fff';
+    host.appendChild(p);
+    host._lockNudge = true;
+    setTimeout(() => { p.remove(); host._lockNudge = false; }, 4000);
+  }
+  window._lockedNudge = lockedNudge;
+  function seatSelBox(fig) {
+    // THE GRIPS ARE THE CROP CORNERS, and they must survive the crop — so the
+    // box hangs off the CANVAS, not the layer, and is placed in pixels over
+    // the layer's visible (cropped) rectangle.  A flipped layer mirrors its
+    // clip on screen, so left/right swap here too.
+    const box = window._selBox;
+    if (!box || box._for !== fig) return;
+    const cv = fig.closest('.rough-canvas');
+    if (!cv) return;
+    const fr = fig.getBoundingClientRect(), cr = cv.getBoundingClientRect();
+    const g = k => (parseFloat(fig.dataset['clip' + k]) || 0) / 100;
+    let l = g('l'), r = g('r');
+    if (fig.dataset.flip) { const sw = l; l = r; r = sw; }
+    box.style.right = 'auto';
+    box.style.bottom = 'auto';
+    box.style.left = (fr.left - cr.left + fr.width * l) + 'px';
+    box.style.top = (fr.top - cr.top + fr.height * g('t')) + 'px';
+    box.style.width = Math.max(4, fr.width * (1 - l - r)) + 'px';
+    box.style.height = Math.max(4, fr.height * (1 - g('t') - g('b'))) + 'px';
+  }
+  window._seatSelBox = seatSelBox;
+  function applyClip(fig) {
+    // THE LAYER CARRIES THE CLIP.  (Clipping the inner <img> does nothing —
+    // Quasar wraps it, so the inset lands on the wrong box.)  The selection
+    // box therefore CANNOT live inside the layer, or the crop clips its own
+    // grips away: it is parented to the canvas and seated in screen space.
+    const g = k => parseFloat(fig.dataset['clip' + k]) || 0;
+    const t = g('t'), r = g('r'), b = g('b'), l = g('l');
+    const pic = fig.querySelector('img');
+    if (pic) pic.style.clipPath = '';
+    fig.style.clipPath = (t || r || b || l) ? `inset(${t}% ${r}% ${b}% ${l}%)` : '';
+    seatSelBox(fig);
+  }
+  // repaints rebuild the DOM from the server's style, which carries no clip —
+  // re-apply from the data attributes whenever the table redraws
+  window.roughApplyClips = () => {
+    document.querySelectorAll('.rough-drag').forEach(f => {
+      if (f.dataset.clipt || f.dataset.clipr || f.dataset.clipb || f.dataset.clipl) applyClip(f);
+      else { f.style.clipPath = ''; }
+    });
+  };
+  // ---- CLIP MODE --------------------------------------------------------
+  // TWO GESTURES, NEVER BOTH.  In clip mode a drag rubber-bands the part of a
+  // layer to KEEP and the resize handles are dead; out of clip mode nothing
+  // clips.  A drag is therefore never ambiguous.
+  window._clipMode = false;
+  let crop = null;
+  (function clipCss() {
+    if (document.getElementById('rough-clip-css')) return;
+    const st = document.createElement('style');
+    st.id = 'rough-clip-css';
+    st.textContent = '.rough-clipmode .rh-tip {display:none !important;}'
+      + '.rough-clipmode .rough-sel-box {border-color:#ffd54f; border-style:solid;}'
+      + '.rough-clipmode .rh {border-color:#ffd54f;}'
+      + '.rough-clipmode {outline: 2px dashed rgba(255,255,255,.45); outline-offset: -2px;}'
+      + '.rough-clip-on {background: #ffd54f !important; color: #222 !important;}';
+    document.head.appendChild(st);
+  })();
+  window.roughToggleClip = (force) => {
+    window._clipMode = (force === undefined) ? !window._clipMode : !!force;
+    document.querySelectorAll('.rough-canvas')
+      .forEach(c => c.classList.toggle('rough-clipmode', window._clipMode));
+    document.querySelectorAll('.rough-clip-toggle')
+      .forEach(b => b.classList.toggle('rough-clip-on', window._clipMode));
+    document.querySelectorAll('.rough-clip-note').forEach(n => {
+      n.textContent = window._clipMode
+        ? 'crop mode — drag the corner grips to crop the selected layer · arrows fine-tune · \\ resets · Esc leaves'
+        : '';
+    });
+  };
   function applyTransform(fig) {
     const deg = parseFloat(fig.dataset.rot) || 0;
     const flip = fig.dataset.flip ? ' scaleX(-1)' : '';
     const base = fig.dataset.scale === 'font' ? '' : 'translateX(-50%)';
     fig.style.transform = base + flip + (deg ? ` rotate(${deg}deg)` : '');
   }
+  // the stack's children are pointer-events:none while locked, so the CLICK
+  // lands on the container — catch it there and explain.
+  document.addEventListener('click', (e) => {
+    const st = e.target.closest && e.target.closest('.table-locked');
+    if (!st) return;
+    if (e.target.closest('.table-unlock')) return;   // the way out still works
+    const cv = document.querySelector('.rough-canvas[data-locked]');
+    lockedNudge(cv || st);
+  }, true);
   document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;               // primary button only
     if (e.target.isContentEditable) return;   // typing, not dragging
@@ -286,20 +431,48 @@ if (!window._roughDragInit) {
       return;
     }
     const handle = e.target.closest('.rh');
+    // THE GRIP KNOWS ITS FIGURE: the selection box is parented to the CANVAS
+    // (so a crop cannot clip its own grips), which means walking up to
+    // .rough-drag no longer finds the layer — the box carries the link.
+    const gripFig = (h) => {
+      const b = h.closest('.rough-sel-box');
+      return (b && b._for) || h.closest('.rough-drag') || window._roughSel;
+    };
+    if (handle && window._clipMode) {
+      // SAME GRIPS, OTHER JOB: in clip mode a corner drags the crop edge.
+      const fig = gripFig(handle);
+      if (!fig) return;
+      const cv = fig.closest('.rough-canvas');
+      if (!cv || cv.dataset.locked || fig.dataset.lock) return;
+      e.preventDefault();
+      pushUndo(fig, cv);
+      const c = (handle.className.match(/rh-(nw|ne|sw|se)/) || [])[1] || 'se';
+      crop = {fig, canvas: cv, corner: c, r: fig.getBoundingClientRect()};
+      return;
+    }
     if (handle) {
-      const fig = handle.closest('.rough-drag');
+      const fig = gripFig(handle);
+      if (!fig) return;
       const r = fig.getBoundingClientRect();
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       e.preventDefault();
       pushUndo(fig, fig.closest('.rough-canvas'));
-      resize = {fig, canvas: fig.closest('.rough-canvas'), cx, cy,
+      // A BOX RESIZES BY ITS CORNER, not by distance from its centre: width
+      // and height move independently and the OPPOSITE corner stays put.
+      const _corner = (handle.className.match(/rh-(nw|ne|sw|se)/) || [])[1] || 'se';
+      resize = {fig, canvas: fig.closest('.rough-canvas'), cx, cy, corner: _corner,
                 d0: Math.hypot(e.clientX - cx, e.clientY - cy),
                 h0: parseFloat(fig.style.height) || 0,
+                w0: parseFloat(fig.style.width) || 0,
+                x0: parseFloat(fig.style.left) || 50,
+                y0: parseFloat(fig.style.bottom) || 0,
                 f0: parseFloat(fig.style.fontSize) || 11};
       return;
     }
     const fig = pickFigure(e);
     if (!fig) {
+      const lockedCanvas = e.target.closest && e.target.closest('.rough-canvas[data-locked]');
+      if (lockedCanvas) { lockedNudge(lockedCanvas); deselect(); return; }
       // no acetate under the point — but an UNPOSED SILHOUETTE may be
       // there, click-shadowed by a transparent bounding box above it;
       // hand the click to it so click-to-pose always answers
@@ -329,10 +502,36 @@ if (!window._roughDragInit) {
             offY: (isNaN(b0) ? 0 : b0) - cy0, live: false};
   });
   document.addEventListener('pointermove', (e) => {
+    if (crop) {
+      const r = crop.r, C = crop.corner;
+      const px = (e.clientX - r.left) / r.width * 100;
+      const py = (e.clientY - r.top) / r.height * 100;
+      // A CROP CANNOT SWALLOW ITS LAYER.  Clamping each side on its own let a
+      // corner drag past the far edge and leave a hairline — invisible, and
+      // with the grips collapsed onto it there was no way to drag it back.
+      // Clamp against the OPPOSITE side so a usable span always survives.
+      const OPP = {l: 'r', r: 'l', t: 'b', b: 't'}, MINSPAN = 12;
+      const set = (k, v) => {
+        const o = parseFloat(crop.fig.dataset['clip' + OPP[k]]) || 0;
+        v = Math.max(0, Math.min(100 - o - MINSPAN, v));
+        if (v >= 0.5) crop.fig.dataset['clip' + k] = Math.round(v * 10) / 10;
+        else delete crop.fig.dataset['clip' + k];
+      };
+      // A FLIPPED LAYER MIRRORS ITS CLIP: inset() is applied before the
+      // scaleX(-1), so the image's LEFT inset shows on the SCREEN's right.
+      // Map the grip the author actually grabbed onto the right inset.
+      const fl = !!crop.fig.dataset.flip;
+      const KL = fl ? 'r' : 'l', KR = fl ? 'l' : 'r';
+      if (C === 'nw' || C === 'sw') set(KL, px); else set(KR, 100 - px);
+      if (C === 'nw' || C === 'ne') set('t', py); else set('b', 100 - py);
+      applyClip(crop.fig);
+      return;
+    }
     // A POINTERUP WE NEVER SAW: if NO button is held yet we still think we are
     // dragging/resizing, the release landed on something outside the canvas
     // that swallowed the event.  Stop now — persist where it ended — so a mere
     // hover over anything outside the lightbox never moves or resizes an acetate.
+    if (crop && e.buttons === 0) { report(crop.fig, crop.canvas); crop = null; return; }
     if ((drag || resize || tailDrag) && e.buttons === 0) {
       if (drag) { drag.fig.style.zIndex = drag.z; if (drag.live) report(drag.fig, drag.canvas); }
       else if (resize) report(resize.fig, resize.canvas);
@@ -350,6 +549,29 @@ if (!window._roughDragInit) {
       return;
     }
     if (resize) {
+      if (resize.fig.dataset.scale === 'box') {
+        // WIDTH AND HEIGHT, INDEPENDENTLY.  The grabbed corner follows the
+        // pointer and the opposite corner is the anchor, so a box is drawn the
+        // way any box is drawn.  x is the CENTRE, y the BOTTOM edge.
+        const r = resize.canvas.getBoundingClientRect();
+        const px = ((e.clientX - r.left) / r.width) * 100;
+        const py = ((r.bottom - e.clientY) / r.height) * 100;
+        const l0 = resize.x0 - resize.w0 / 2, r0 = resize.x0 + resize.w0 / 2;
+        const b0 = resize.y0, t0 = resize.y0 + resize.h0;
+        const C = resize.corner, MINW = 6, MINH = 4;
+        const west = (C === 'nw' || C === 'sw'), north = (C === 'nw' || C === 'ne');
+        let left = west ? Math.min(px, r0 - MINW) : l0;
+        let right = west ? r0 : Math.max(px, l0 + MINW);
+        let bottom = north ? b0 : Math.min(py, t0 - MINH);
+        let top = north ? Math.max(py, b0 + MINH) : t0;
+        resize.fig.style.width = (right - left) + '%';
+        resize.fig.style.height = (top - bottom) + '%';
+        resize.fig.style.left = ((left + right) / 2) + '%';
+        resize.fig.style.bottom = bottom + '%';
+        resize.fig.style.top = 'auto';
+        seatSelBox(resize.fig);
+        return;
+      }
       const factor = Math.max(0.1, Math.hypot(e.clientX - resize.cx, e.clientY - resize.cy) / (resize.d0 || 1));
       if (resize.fig.dataset.scale === 'font') {
         const c = resize.fig.closest('.rough-canvas');
@@ -358,8 +580,9 @@ if (!window._roughDragInit) {
         resize.fig.dataset.fs = ref;
         resize.fig.style.fontSize = (ref / 520 * ch) + 'px';
       } else {
-        setH(resize.fig, Math.max(15, Math.min(140, resize.h0 * factor)));
+        setH(resize.fig, Math.max(15, Math.min(MAXH, resize.h0 * factor)));
       }
+      seatSelBox(resize.fig);
       return;
     }
     if (!drag) return;
@@ -373,18 +596,33 @@ if (!window._roughDragInit) {
     const hh = parseFloat(drag.fig.style.height);
     let x = ((e.clientX - r.left) / r.width) * 100 + drag.offX;
     let y = ((r.bottom - e.clientY) / r.height) * 100 - (isNaN(hh) ? 2 : hh / 2) + drag.offY;
-    x = Math.max(-20, Math.min(120, x));
-    y = Math.max(-80, Math.min(95, y));   // negative: peek up from below the frame
-    // SNAP: center and thirds pull gently (the baseline too) — Shift opts out
+    const _pb = posBounds(drag.fig);
+    x = Math.max(_pb.xmin, Math.min(_pb.xmax, x));
+    y = Math.max(_pb.ymin, Math.min(_pb.ymax, y));   // negative: peek up from below
+    // SNAP.  The figure's own EDGES meet the frame's edges FIRST, so a corner
+    // lands exactly instead of nearly — reachable is not the same as alignable.
+    // Centre, thirds and the baseline pull gently after.  Shift opts out.
     if (!e.shiftKey) {
-      for (const s of [100 / 3, 50, 200 / 3]) {
-        if (Math.abs(x - s) < 1.5) { x = s; break; }
+      const _sh = parseFloat(drag.fig.style.height) || 0;
+      const _sw = _sh * (parseFloat(drag.fig.dataset.war) || 1);
+      let _snapped = false;
+      if (_sw) {
+        for (const [edge, want] of [[x - _sw / 2, 0], [x + _sw / 2, 100]]) {
+          if (Math.abs(edge - want) < 1.5) { x += want - edge; _snapped = true; break; }
+        }
       }
-      if (Math.abs(y) < 1.5) y = 0;
+      if (!_snapped) {
+        for (const s of [100 / 3, 50, 200 / 3]) {
+          if (Math.abs(x - s) < 1.5) { x = s; break; }
+        }
+      }
+      if (_sh && Math.abs(y + _sh - 100) < 1.5) y += 100 - (y + _sh);
+      else if (Math.abs(y) < 1.5) y = 0;
     }
     drag.fig.style.left = x + '%';
     drag.fig.style.bottom = y + '%';
     drag.fig.style.top = 'auto';
+    seatSelBox(drag.fig);
     if (drag.fig.dataset.kind === 'balloon') window.roughDrawTails();
   });
   const report = (fig, canvas) => emitEvent('rough_block', {
@@ -394,12 +632,18 @@ if (!window._roughDragInit) {
       artboard: canvas.dataset.artboard, scope: canvas.dataset.scope,
       x: parseFloat(fig.style.left), y: parseFloat(fig.style.bottom) || 0,
       h: parseFloat(fig.style.height) || 0,
-      fs: fig.dataset.scale === 'font'
+      w: fig.dataset.scale === 'box' ? (parseFloat(fig.style.width) || 0) : 0,
+      fs: (fig.dataset.scale === 'font' || fig.dataset.scale === 'box')
           ? Math.round((parseFloat(fig.dataset.fs) || 11) * 10) / 10 : 0,
       tx: parseFloat(fig.dataset.tx) || 0,
       ty: parseFloat(fig.dataset.ty) || 0,
-      rot: parseFloat(fig.dataset.rot) || 0});
+      rot: parseFloat(fig.dataset.rot) || 0,
+      clipt: parseFloat(fig.dataset.clipt) || 0,
+      clipr: parseFloat(fig.dataset.clipr) || 0,
+      clipb: parseFloat(fig.dataset.clipb) || 0,
+      clipl: parseFloat(fig.dataset.clipl) || 0});
   document.addEventListener('pointerup', (e) => {
+    if (crop) { report(crop.fig, crop.canvas); crop = null; return; }
     if (tailDrag) {
       report(tailDrag.fig, tailDrag.canvas);
       tailDrag = null;
@@ -447,7 +691,7 @@ if (!window._roughDragInit) {
       fig.style.fontSize = (ref / 520 * ch) + 'px';
     } else {
       let h = parseFloat(fig.style.height) || 50;
-      h = Math.max(15, Math.min(140, h * (e.deltaY < 0 ? 1.06 : 0.94)));
+      h = Math.max(15, Math.min(MAXH, h * (e.deltaY < 0 ? 1.06 : 0.94)));
       setH(fig, h);
     }
     // persist once the change settles — not one write per wheel tick; a
@@ -532,6 +776,11 @@ if (!window._roughDragInit) {
       if (st.tx !== undefined) st.fig.dataset.tx = st.tx;
       if (st.ty !== undefined) st.fig.dataset.ty = st.ty;
       st.fig.dataset.rot = st.rot || '';
+      if (st.clip) ['t','r','b','l'].forEach((k, i) => {
+        if (st.clip[i]) st.fig.dataset['clip' + k] = st.clip[i];
+        else delete st.fig.dataset['clip' + k];
+      });
+      applyClip(st.fig);
       applyTransform(st.fig);
       requestAnimationFrame(window.roughDrawTails);
       report(st.fig, st.canvas);
@@ -539,10 +788,46 @@ if (!window._roughDragInit) {
     }
     // Escape lets go of ANY selection — including a row-only highlight
     // (an unposed or lifted figure) where no acetate holds _roughSel
-    if (e.key === 'Escape') { deselect(); requestAnimationFrame(window.roughDrawTails); return; }
+    if (e.key === 'Escape') {
+      if (window._clipMode) { window.roughToggleClip(false); return; }
+      deselect(); requestAnimationFrame(window.roughDrawTails); return;
+    }
     const fig = window._roughSel;
     if (!fig) return;
     if (fig.dataset.lock) return;                      // pinned: it stays put
+    // CLIP the selected acetate: hide part of it without moving it, so a
+    // figure seated behind a table loses its legs and stays exactly where it
+    // is.  Shift+arrow clips from that side; \\ clears the whole clip.
+    const CLIPK = {ArrowDown: 'b', ArrowUp: 't', ArrowLeft: 'l', ArrowRight: 'r'};
+    if (window._clipMode && CLIPK[e.key] && fig.dataset.scale !== 'font') {
+      e.preventDefault();
+      if (!window._nudgePending || window._nudgePending.f !== fig) {
+        pushUndo(fig, fig.closest('.rough-canvas'));
+      }
+      // THE ARROW NAMES THE SIDE: Alt clips that edge in, Alt+Shift lets it
+      // back out.  Every side is reachable — the old mapping could only ever
+      // ADD to bottom/right, so a top or left clip was unreachable.
+      const side = CLIPK[e.key];
+      const OPPK = {l: 'r', r: 'l', t: 'b', b: 't'};
+      const opp = parseFloat(fig.dataset['clip' + OPPK[side]]) || 0;
+      const cur = parseFloat(fig.dataset['clip' + side]) || 0;
+      const next = Math.max(0, Math.min(100 - opp - 12, cur + (e.shiftKey ? -4 : 4)));
+      if (next) fig.dataset['clip' + side] = next; else delete fig.dataset['clip' + side];
+      applyClip(fig);
+      const canvas = fig.closest('.rough-canvas');
+      window._nudgePending = {f: fig, c: canvas};
+      clearTimeout(window._nudgeT);
+      window._nudgeT = setTimeout(() => { window._nudgePending = null; report(fig, canvas); }, 400);
+      return;
+    }
+    if (window._clipMode && e.key === '\\\\' && fig.dataset.scale !== 'font') {
+      e.preventDefault();
+      pushUndo(fig, fig.closest('.rough-canvas'));
+      ['t','r','b','l'].forEach(k => delete fig.dataset['clip' + k]);
+      applyClip(fig);
+      report(fig, fig.closest('.rough-canvas'));
+      return;
+    }
     if ((e.key === '[' || e.key === ']') && fig.dataset.scale !== 'font') {
       // [ and ] TILT the selected acetate (Shift = coarse)
       e.preventDefault();
@@ -570,8 +855,9 @@ if (!window._roughDragInit) {
     if (!canvas || canvas.dataset.locked) return;
     e.preventDefault();
     if (!window._nudgePending || window._nudgePending.f !== fig) pushUndo(fig, canvas);
-    fig.style.left = (Math.max(-20, Math.min(120, (parseFloat(fig.style.left) || 50) + dx))) + '%';
-    fig.style.bottom = (Math.max(-80, Math.min(95, (parseFloat(fig.style.bottom) || 0) + dy))) + '%';
+    const _nb = posBounds(fig);
+    fig.style.left = (Math.max(_nb.xmin, Math.min(_nb.xmax, (parseFloat(fig.style.left) || 50) + dx))) + '%';
+    fig.style.bottom = (Math.max(_nb.ymin, Math.min(_nb.ymax, (parseFloat(fig.style.bottom) || 0) + dy))) + '%';
     fig.style.top = 'auto';
     if (fig.dataset.kind === 'balloon') window.roughDrawTails();
     // persist once the nudging settles; a selection switch flushes it
@@ -1022,6 +1308,26 @@ def fresh_board(storage, board):
     return board
 
 
+def drop_narration_at(narration, pos, i):
+    """The caption list with the i-th box AT `pos` removed.
+
+    BY POSITION, NOT BY IDENTITY.  The caller re-reads the board first
+    (fresh_board), so the caption object captured when the row drew is a
+    different object than the one now in the list — an `is not` filter would
+    spare every one of them and the X would do nothing.  Balloons already
+    count; captions count within their own end of the frame, which is the
+    same index their `caption/{pos}/{i}` acetate key carries.
+    """
+    kept, seen = [], 0
+    for x in (narration or []):
+        if x.position.value == pos:
+            seen += 1
+            if seen - 1 == i:
+                continue
+        kept.append(x)
+    return kept
+
+
 def current_board(state):
     """The board the user is looking at — panel, cover, insert or a mark
     (masthead/logo art board) — else None."""
@@ -1286,10 +1592,14 @@ def save_layers_as_setting(state, board, scene, keys: list[str], label: str):
         table_receipt(state, "⚠️ nothing visible to save — the chosen "
                              "layers are empty or hidden")
         return None
-    plate = imgs.get('background/plate') if 'background/plate' in chosen else None
-    base = base_canvas(aspect, plate, transparent=plate is None)
-    paste_acetates(base, aspect, [(imgs[k], blk.get(k) or {})
-                                  for k in chosen if k != 'background/plate'])
+    # AS THEY LIE: the plate is an acetate like the rest, so a background the
+    # author scaled or slid mints the setting they are actually looking at.
+    from helpers.compositor import PLATE_KEY, PLATE_DEFAULTS
+    plate = imgs.get(PLATE_KEY) if PLATE_KEY in chosen else None
+    base = base_canvas(aspect, None, transparent=plate is None)
+    paste_acetates(base, aspect,
+                   [(imgs[k], {**(PLATE_DEFAULTS if k == PLATE_KEY else {}),
+                               **(blk.get(k) or {})}) for k in chosen])
 
     style_id = (getattr(scene, 'style_id', None)
                 or getattr(board, 'style_id', None))
@@ -1373,8 +1683,18 @@ def pose_pending_key(board, character_id: str, variant_id: str) -> str:
     return f"{board.id}/{character_id}/{variant_id}"
 
 
-def char_display_name(storage, series_id: str, character_id: str) -> str:
-    """The character's NAME — a raw id must never reach a label."""
+def char_display_name(storage, series_id: str, character_id: str, names: dict | None = None) -> str:
+    """THE ONE PLACE AN ID BECOMES A NAME.  Every speaker surface — the chips
+    in "who speaks?", the letters rail, the balloon tooltips, the receipts, the
+    panel's dialogue listing — resolves here, so a raw id can never reach the
+    reader from one forgotten call site.
+
+    `names` is an optional prefetched {character_id: name} map: a view painting
+    a whole board passes the one it already built, and pays no extra reads."""
+    if not character_id:
+        return '?'
+    if names and character_id in names and names[character_id]:
+        return names[character_id]
     from schema import CharacterModel
     try:
         c = storage.read_object(CharacterModel, {"series_id": series_id,
@@ -1383,7 +1703,8 @@ def char_display_name(storage, series_id: str, character_id: str) -> str:
             return c.name
     except Exception:
         pass
-    return character_id.replace('-', ' ').title()
+    # an opaque id is worth nothing to a reader — say so rather than print it
+    return character_id.replace('-', ' ').title() if len(character_id) < 24 else '?'
 
 
 def pose_figure_bg(state, board, character_id: str, variant_id: str,
@@ -1522,66 +1843,132 @@ def _lay_plate(state, panel, img):
     """Write a background/plate LAYER onto the board — full-frame by default
     (x centered, sitting on the floor, full height), lowest in the stack.  The
     author moves, scales, dresses or removes it like any other acetate."""
-    b = state.storage.read_object(cls=type(panel), primary_key=panel.primary_key) or panel
-    b.figure_images['background/plate'] = img
-    b.figure_blocking['background/plate'] = {"x": 50, "y": 0, "h": 100, "z": -9}
+    # THE CALLER'S BOARD IS THE BOARD.  Writing through a DETACHED copy left the
+    # swap on disk and the caller holding the plate it already had — the table
+    # kept drawing the old background until the page was reloaded.  Lay a figure
+    # writes through `panel` itself; so does this.  fresh_board pulls the live
+    # table state INTO this object first, so an out-of-band drag is not lost.
+    from helpers.compositor import PLATE_KEY, PLATE_DEFAULTS
+    fresh_board(state.storage, panel)
+    panel.figure_images[PLATE_KEY] = img
+    panel.figure_blocking[PLATE_KEY] = dict(PLATE_DEFAULTS)
     # a freshly laid background starts visible — clear any stale on/off flag
-    b.figure_blocking.pop('background', None)
+    panel.figure_blocking.pop('background', None)
     # a fresh plate leaves no split-group behind
-    for gname in list(b.layer_groups or {}):
-        if 'background/plate' in (b.layer_groups[gname] or []):
-            b.layer_groups.pop(gname)
-    state.storage.update_object(b)
+    for gname in list(panel.layer_groups or {}):
+        if PLATE_KEY in (panel.layer_groups[gname] or []):
+            panel.layer_groups.pop(gname)
+    state.storage.update_object(panel)
+
+
+def looks_in_hand(storage, board, limit: int = 24):
+    """Every background LOOK already laid in this book: [(path, ["1\u00b73", ...])].
+
+    THE BOOK IS THE LOOK LIBRARY.  Dressing a setting files its result on the
+    BOARD, never back onto the setting's shot list — so most of a book's looks
+    exist only as plates on panels.  Offering them for selection is what makes
+    re-using a look free; without this the picker calls art that is plainly in
+    the book "undrawn" and sends the author off to re-ink it.
+
+    The board's own current plate is left out (picking it would be a no-op),
+    duplicates collapse, and each look is captioned with the scene\u00b7panel
+    numbers it already sits on.
+    """
+    import collections
+    from schema import Panel as _Panel, SceneModel as _Scene
+    series_id = getattr(board, 'series_id', None)
+    issue_id = getattr(board, 'issue_id', None)
+    if not (series_id and issue_id):
+        return []
+    mine = (getattr(board, 'figure_images', None) or {}).get('background/plate')
+    found = collections.OrderedDict()
+    try:
+        scenes = sorted(storage.read_all_objects(_Scene, {"series_id": series_id,
+                                                          "issue_id": issue_id}),
+                        key=lambda sc: sc.scene_number or 0)
+    except Exception as ex:
+        logger.debug(f"looks in hand skipped: {ex}")
+        return []
+    for sc in scenes:
+        try:
+            panels = sorted(storage.read_all_objects(_Panel, {"series_id": series_id,
+                                                              "issue_id": issue_id,
+                                                              "scene_id": sc.scene_id}),
+                            key=lambda p: p.panel_number or 0)
+        except Exception:
+            continue
+        for p in panels:
+            path = (p.figure_images or {}).get('background/plate')
+            if not (path and os.path.exists(path)) or path == mine:
+                continue
+            found.setdefault(path, []).append(f"{sc.scene_number}\u00b7{p.panel_number}")
+    return list(found.items())[:limit]
 
 
 def lay_background_on_table(state, scene, panel, setting, shot=None):
-    """Lay a setting's master on the board as the background LAYER — a deliberate
-    act, full-frame by default, never auto-stamped.  If the master isn't inked in
-    this board's style yet, ink it and let it land on the table by itself."""
-    scene.setting_id = setting.setting_id
-    if scene is not None and hasattr(scene, 'setting_shot_id'):
-        scene.setting_shot_id = shot.shot_id if shot is not None else None
-    state.storage.update_object(scene)
+    """SELECT AN EXISTING LOOK and lay it on THIS board as the background LAYER.
+
+    A SELECTION, NEVER A CREATION.  Picking a look pastes art that already
+    exists; it does not ink, and the author never waits.  Making a new look is
+    a different, deliberate act with its own button — Dress the setting (light,
+    time of day, weather, angle) — or build a set.
+
+    And it is PANEL-LOCAL: the plate belongs to this board, so the scene's own
+    setting is left alone (the scene menu owns that, and changing it would move
+    every other panel's ground).
+    """
     fresh_board(state.storage, panel)
 
-    from helpers.masters import scene_background
+    from helpers.masters import master_for
     style_id = (getattr(scene, 'style_id', None) if scene is not None
                 else getattr(panel, 'style_id', None)) or 'vintage-four-color'
-    shot_id = getattr(scene, 'setting_shot_id', None)
-    master, _exact = scene_background(setting, style_id, panel.aspect, shot_id)
     _what = f"{setting.name} · {shot.name}" if shot is not None else setting.name
 
-    if master and os.path.exists(master):
-        _lay_plate(state, panel, master)
-        table_receipt(state, f"🏔 laid the **{_what}** background on the table "
+    # THE LOOK ASKED FOR IS THE LOOK LAID.  Resolving a shot through the
+    # setting would hand back the establishing master — the picture already on
+    # the table — and call it the shot.
+    target = shot if shot is not None else setting
+    art, _ = master_for(target, style_id, panel.aspect)
+
+    if art and os.path.exists(art):
+        _lay_plate(state, panel, art)
+        table_receipt(state, f"🏔 laid the **{_what}** background on this board "
                              f"(full frame — drag or scale it, or dress it)")
-        state.refresh_details()
-        return
+    else:
+        # Never fake it and never quietly start a render on a pick: say what is
+        # missing and name the action that makes it.
+        table_receipt(state, f"⚠️ **{_what}** has no art in this style yet — nothing "
+                             f"changed.  *Dress the setting* to draw this look.")
+    state.refresh_details()
 
-    # not inked in this style yet — ink it, then lay it when it lands
-    from agentic.tools.imaging import generate_setting_background_body
-    from helpers.render_queue import enqueue_renders
-    table_receipt(state, f"🖌 inking the **{setting.name}** master in {style_id} — "
-                         f"it lays itself on the table when it lands")
 
-    def _land(_result, _pk=panel.primary_key, _sid=setting.setting_id,
-              _series=setting.series_id, _style=style_id, _aspect=panel.aspect, _shot=shot_id):
-        from schema import Setting as _Setting
-        s = state.storage.read_object(cls=_Setting, primary_key={"series_id": _series, "setting_id": _sid})
+def lay_when_inked(state, panel, setting_id: str, series_id: str, style_id: str,
+                   aspect, shot_id: str | None = None):
+    """A render job's epilogue: lay the art on THIS board once it exists.
+
+    Creation paths (build a set, dress a setting) hand this to the queue so the
+    finished look lands on the table by itself — selection stays instant.
+    """
+    from helpers.masters import master_for
+    from schema import Setting as _Setting
+
+    def _after(_result, _pk=panel.primary_key, _cls=type(panel)):
+        s = state.storage.read_object(cls=_Setting, primary_key={"series_id": series_id,
+                                                                 "setting_id": setting_id})
         if s is None:
             return
-        m, _ = scene_background(s, _style, _aspect, _shot)
-        if m and os.path.exists(m):
-            p = state.storage.read_object(cls=type(panel), primary_key=_pk)
+        tgt = s
+        if shot_id:
+            tgt = next((x for x in (getattr(s, 'shots', None) or [])
+                        if x.shot_id == shot_id), None)
+            if tgt is None:
+                return
+        art, _ = master_for(tgt, style_id, aspect)
+        if art and os.path.exists(art):
+            p = state.storage.read_object(cls=_cls, primary_key=_pk)
             if p is not None:
-                _lay_plate(state, p, m)
-    enqueue_renders(state, [(
-        f"master background — {setting.name} in {style_id} ({panel.aspect.value})",
-        lambda: generate_setting_background_body(state, setting.series_id, setting.setting_id,
-                                                 style_id, panel.aspect),
-        _land,
-    )], role='the Background Artist')
-    state.refresh_details()
+                _lay_plate(state, p, art)
+    return _after
 
 
 def lay_prop_acetate(state, board, prop_asset, style_id: str | None = None) -> bool:
@@ -2016,6 +2403,10 @@ def light_table(state: APPState, panel, scene, setting,
             cur.update({"x": round(a['x'], 1), "y": round(a['y'], 1)})
             if a.get('h'):
                 cur["h"] = round(a['h'], 1)
+            # A TEXT BOX KEEPS ITS OWN WIDTH: every other acetate derives width
+            # from its height and aspect, so `w` rides only for boxes.
+            if a.get('w'):
+                cur["w"] = round(a['w'], 1)
             if a.get('fs'):
                 cur["fs"] = round(a['fs'], 1)
             if a.get('tx') or a.get('ty'):
@@ -2027,6 +2418,13 @@ def light_table(state: APPState, panel, scene, setting,
                 cur["rot"] = round(a['rot'])
             else:
                 cur.pop("rot", None)
+            # THE CLIP persists the same way the tilt does — all-zero CLEARS it,
+            # so un-clipping is just clipping back to nothing.
+            _clip = {k: round(float(a.get(f'clip{k}', 0) or 0), 1) for k in ('t', 'r', 'b', 'l')}
+            if any(_clip.values()):
+                cur["clip"] = {k: v for k, v in _clip.items() if v}
+            else:
+                cur.pop("clip", None)
             p.figure_blocking[a['key']] = cur
             state.storage.update_object(p)
             # SYNC THE SERVER MODEL: the drag/resize moved the DOM directly, but
@@ -2058,6 +2456,17 @@ def light_table(state: APPState, panel, scene, setting,
             if p is None or not a.get('text'):
                 return
             parts = a['key'].split('/')
+            if parts[0] == 'textbox' and len(parts) == 2 and hasattr(p, 'page_text'):
+                # THE WORDS LIVE IN THE SIDECAR, the blocking only holds the
+                # box — so writing in a box rewrites its block of page_text.
+                from helpers.compositor import letter_blocks
+                blocks = letter_blocks(p.page_text, cap=999)
+                i = int(parts[1])
+                if i < len(blocks):
+                    blocks[i] = a['text']
+                    p.page_text = '\n\n'.join(blocks)
+                    state.storage.update_object(p)
+                return
             if parts[0] == 'letterblock' and len(parts) == 2 and hasattr(p, 'description'):
                 # editing a letter block writes it back into the page's words
                 from helpers.compositor import letter_blocks
@@ -2177,20 +2586,30 @@ def light_table(state: APPState, panel, scene, setting,
     # the cover) — any board with dialogue/narration fields gets the full
     # letters experience.
     supports_letters = hasattr(panel, 'dialogue')
+    # TEXT BOXES: any board with a page_text sidecar can carry printed words
+    supports_boxes = hasattr(panel, 'page_text')
     board_dialogue = getattr(panel, 'dialogue', None) or []
     board_narration = getattr(panel, 'narration', None) or []
     # A TEXT INSERT'S LETTERS: the mailbag's letters (blank-line-separated
     # blocks of its description) ride the table as letter-block acetates
-    from helpers.compositor import letter_blocks
+    from helpers.compositor import (letter_blocks, MAX_BALLOONS, balloon_default_pos,
+                                    TEXTBOX_DEFAULTS, textbox_default_pos)
     board_blocks = (letter_blocks(panel.description)
-                    if insert_mode and not locked and getattr(panel, 'kind', None) == 'mailbag'
+                    if (insert_mode and not locked
+                        and getattr(panel, 'kind', None) == 'mailbag'
+                        and not (getattr(panel, 'page_text', None) or '').strip())
                     else [])
-    has_letters = bool(board_narration or board_dialogue or board_blocks)
-    letter_keys = [f'balloon/{i}' for i in range(len(board_dialogue[:4]))]
+    # TEXT BOXES: the page's PRINTED words (its own sidecar), one box per
+    # blank-line-separated block — placed, sized and coloured by the author.
+    board_boxes = ([] if locked else
+                   letter_blocks(getattr(panel, 'page_text', None) or '', cap=24))
+    has_letters = bool(board_narration or board_dialogue or board_blocks or board_boxes)
+    letter_keys = [f'balloon/{i}' for i in range(len(board_dialogue[:MAX_BALLOONS]))]
     for _pos in ('top', 'bottom'):
         _caps = [n for n in board_narration if n.position.value == _pos]
         letter_keys += [f'caption/{_pos}/{i}' for i in range(len(_caps[:2]))]
     letter_keys += [f'letterblock/{i}' for i in range(len(board_blocks))]
+    letter_keys += [f'textbox/{i}' for i in range(len(board_boxes))]
     # THE TRADE DRESS: covers wear credits, issue № and price; a panel can
     # carry attribution.  Text snapshots refresh from the issue each paint.
     from helpers.trade_dress import (COVER_PIECES, PANEL_PIECES, DRESS_PIECES,
@@ -2240,6 +2659,18 @@ def light_table(state: APPState, panel, scene, setting,
     def rough():
         # drags persist out-of-band: repaint from the LIVE table state
         fresh_board(storage, panel)
+        # CLIP MODE: the two gestures are mutually exclusive, so a drag is
+        # never ambiguous — in clip mode you rubber-band what to KEEP and
+        # nothing resizes; out of it nothing clips.
+        if not locked:
+            with ui.row().classes('light-layer w-full items-center flex-nowrap') \
+                    .style('gap: 6px; margin-bottom: 4px;'):
+                ui.button('Clip', icon='crop').props('outline dense size=sm') \
+                    .classes('rough-clip-toggle') \
+                    .on('click', lambda _: ui.run_javascript('window.roughToggleClip()')) \
+                    .tooltip('Clip mode — drag a box over a layer to keep only that part '
+                             '(resizing is off while clipping)')
+                ui.label('').classes('rough-clip-note text-xs text-gray-500')
         canvas = ui.element('div').classes('rough-canvas').style(canvas_style)
         canvas._props['data-series'] = series_id
         canvas._props['data-issue'] = panel.issue_id
@@ -2248,6 +2679,17 @@ def light_table(state: APPState, panel, scene, setting,
         if locked:
             canvas._props['data-locked'] = '1'
         with canvas:
+            # THE LOCK IS ALWAYS VISIBLE.  The ghosted print below only shows
+            # on a BARE locked table, but the badge shows whenever the board is
+            # locked — a table with layers on it is exactly when a frozen drag
+            # is most confusing, so that is exactly when it must say so.
+            if locked:
+                with ui.element('div').classes('rough-lock-badge').style(
+                        'position:absolute; top:8px; left:8px; z-index:120; display:flex; '
+                        'align-items:center; gap:6px; padding:4px 10px; border-radius:999px; '
+                        'background:#b71c1c; color:#fff; font-size:11px; pointer-events:none;'):
+                    ui.icon('lock').style('font-size:14px;')
+                    ui.label('locked to the printed take — Unlock to edit')
             # the background is a layer now — it renders in the acetate loop
             # below (one code path), not as a fixed full-frame image here.
             if locked and featured and not any(f["on"] and f["img"] for f in figures):
@@ -2288,9 +2730,20 @@ def light_table(state: APPState, panel, scene, setting,
                     cls += ' rough-locked'
                 flip = ' scaleX(-1)' if b.get('flip') else ''
                 rot = f' rotate({float(b["rot"]):g}deg)' if b.get('rot') else ''
+                # THE CLIP: hide part of an acetate without moving it — a figure
+                # seated behind a table clips its legs and stays put.  Percentages
+                # off each side, exactly what the compositor applies to the print.
+                _cl = b.get('clip') or {}
+                _ct, _cr, _cb, _clf = (float(_cl.get('t', 0) or 0), float(_cl.get('r', 0) or 0),
+                                       float(_cl.get('b', 0) or 0), float(_cl.get('l', 0) or 0))
+                # THE CLIP IS PAINTED FROM THE FIRST FRAME.  Safe on the layer
+                # now that the selection box hangs off the canvas instead of
+                # living inside it — so a crop no longer clips its own grips.
+                clip_css = (f'clip-path: inset({_ct:g}% {_cr:g}% {_cb:g}% {_clf:g}%); '
+                            if (_ct or _cr or _cb or _clf) else '')
                 fig = ui.image(source=_src(f["img"])).props('fit=contain').classes(cls) \
                     .style(f'left: {b["x"]}%; bottom: {b["y"]}%; height: {b["h"]}%; '
-                           f'width: {b["h"] * k}%; '
+                           f'width: {b["h"] * k}%; {clip_css}'
                            f'transform: translateX(-50%){flip}{rot}; '
                            f'z-index: {max(1, 10 + int(b.get("z", 0)))};')
                 fig._props['data-key'] = f["key"]
@@ -2301,6 +2754,9 @@ def light_table(state: APPState, panel, scene, setting,
                     fig._props['data-lock'] = '1'
                 if b.get('rot'):
                     fig._props['data-rot'] = f'{float(b["rot"]):g}'
+                for _side, _v in (('t', _ct), ('r', _cr), ('b', _cb), ('l', _clf)):
+                    if _v:
+                        fig._props[f'data-clip{_side}'] = f'{_v:g}'
                 state._rough_els[f["key"]] = fig
 
             # UNPOSED SILHOUETTES: a cast figure with no acetate yet still
@@ -2314,8 +2770,7 @@ def light_table(state: APPState, panel, scene, setting,
                     x = b.get('x', 22 + (i * 24) % 72)
                     y = b.get('y', 4)
                     h = b.get('h', 52)
-                    nm = (_char_names.get(f["ref"].character_id)
-                          or f["ref"].character_id.replace('-', ' ')).title()
+                    nm = char_display_name(storage, series_id, f["ref"].character_id, _char_names)
                     sil = ui.element('div').classes('rough-silhouette') \
                         .style(f'left: {x}%; bottom: {y}%; height: {h}%; '
                                f'width: {h * 0.42}%; transform: translateX(-50%); z-index: 9;')
@@ -2359,19 +2814,56 @@ def light_table(state: APPState, panel, scene, setting,
                         lbl._props['data-ty'] = str(b.get('ty', max(y - 14, 2)))
                     return lbl
 
+                def textbox_el(key, text, i):
+                    """A TEXT BOX ON THE GLASS: a rectangle the author drew.
+                    Width and height are explicit (a caption sizes to its
+                    words; a box does not), the colours are the author's, and
+                    the words flow inside and clip at the edge — exactly what
+                    the print does."""
+                    b = saved.get(key) or {}
+                    if not b.get('on', 1):
+                        return None
+                    _dx, _dy = textbox_default_pos(i)
+                    x, y = b.get('x', _dx), b.get('y', _dy)
+                    w = b.get('w', TEXTBOX_DEFAULTS['w'])
+                    h = b.get('h', TEXTBOX_DEFAULTS['h'])
+                    fs = b.get('fs', TEXTBOX_DEFAULTS['fs'])
+                    fill = b.get('fill', TEXTBOX_DEFAULTS['fill'])
+                    ink = b.get('ink', TEXTBOX_DEFAULTS['ink'])
+                    cls = 'rough-textbox rough-drag' + (' rough-locked' if b.get('lock') else '')
+                    el = ui.label(text).classes(cls).style(
+                        f'left: {x}%; bottom: {y}%; top: auto; '
+                        f'width: {w}%; height: {h}%; font-size: {fs}px; '
+                        f'background: {fill}; color: {ink}; border: 2px solid {ink}; '
+                        f'z-index: 70;')
+                    el._props['data-key'] = key
+                    el._props['data-scale'] = 'box'      # corners size w and h
+                    el._props['data-fs'] = f'{float(fs):g}'
+                    el._props['data-kind'] = 'textbox'
+                    if b.get('lock'):
+                        el._props['data-lock'] = '1'
+                    el._props['title'] = ('a text box — drag to place, corners to size '
+                                          'width and height, \u2318-wheel for type size, '
+                                          'double-click to write')
+                    return el
+
+                for i, _btext in enumerate(board_boxes):
+                    textbox_el(f'textbox/{i}', _btext, i)
+
                 tops = [n for n in board_narration if n.position.value == 'top'][:2]
                 for i, n in enumerate(tops):
                     letter(f'caption/top/{i}', 'rough-narration', n.text, 2, 88 - i * 12, 'caption')
-                for i, d in enumerate(board_dialogue[:4]):
+                for i, d in enumerate(board_dialogue[:MAX_BALLOONS]):
                     # the balloon hangs near its speaker when they're on the table
                     fig = next((f for f in visible
                                 if f.get("ref") and f["ref"].character_id == d.character_id), None)
-                    dx = fig["blocking"]["x"] if fig else (25 + 22 * i)
+                    _dx, _dy = balloon_default_pos(i)
+                    dx = fig["blocking"]["x"] if fig else _dx
                     bl = letter(f'balloon/{i}', 'rough-balloon', d.text,
-                                dx, 72 - (i % 2) * 14, 'balloon', tail='left',
+                                dx, _dy, 'balloon', tail='left',
                                 emphasis=d.emphasis.value)
                     if bl is not None:
-                        bl._props['title'] = (f"{_char_names.get(d.character_id, d.character_id)} "
+                        bl._props['title'] = (f"{char_display_name(storage, series_id, d.character_id, _char_names)} "
                                               f"speaks — double-click to edit, drag to place")
                 for i, n in enumerate([n for n in board_narration if n.position.value == 'bottom'][:1]):
                     letter(f'caption/bottom/{i}', 'rough-narration', n.text, 2, 4, 'caption')
@@ -2505,7 +2997,7 @@ def light_table(state: APPState, panel, scene, setting,
                   type='info', position='bottom', timeout=4000)
 
     def pose_dialog(character_id: str, variant_id: str):
-        name = _char_names.get(character_id) or character_id.replace('-', ' ').title()
+        name = char_display_name(storage, series_id, character_id, _char_names)
         hint = getattr(panel, 'beat', None) or panel.description or ''
         acetate_direction_dialog(
             f"Pose {name}",
@@ -2805,7 +3297,7 @@ def light_table(state: APPState, panel, scene, setting,
                     fresh_board(storage, panel)
                     panel.dialogue[i].character_id = speaker
                     storage.update_object(panel)
-                    _receipt(f"🎙 handed a balloon to **{speaker.replace('-', ' ')}**")
+                    _receipt(f"🎙 handed a balloon to **{char_display_name(storage, series_id, speaker, _char_names)}**")
                     state.refresh_details()
 
                 cast_ids = list(dict.fromkeys(
@@ -2848,6 +3340,62 @@ def light_table(state: APPState, panel, scene, setting,
                             .style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
                         ui.space()
 
+                # THE TEXT BOX ROWS: everything a box is, in one line —
+                # its colours, its width and height (independently), and its
+                # type size.  The table drags and sizes it too; these are the
+                # exact numbers for when "about there" is not good enough.
+                def _box_write(i, **fields):
+                    fresh_board(storage, panel)
+                    key = f'textbox/{i}'
+                    cur = dict((panel.figure_blocking or {}).get(key) or {})
+                    cur.update(fields)
+                    panel.figure_blocking = dict(panel.figure_blocking or {})
+                    panel.figure_blocking[key] = cur
+                    storage.update_object(panel)
+                    rough.refresh()
+
+                def _drop_textbox(i):
+                    """Lift a box off the page: its words go with it, and the
+                    boxes after it slide down to keep their blocking."""
+                    fresh_board(storage, panel)
+                    snapshot_board(storage, panel, "the page's text before a box was removed")
+                    blocks = letter_blocks(getattr(panel, 'page_text', None) or '', cap=999)
+                    if i < len(blocks):
+                        del blocks[i]
+                        panel.page_text = '\n\n'.join(blocks)
+                    remap_letter_blocking('textbox/', i)
+                    storage.update_object(panel)
+                    _receipt('✂️ lifted a text box off the page')
+                    state.refresh_details()
+
+                for i, _btext in enumerate(board_boxes):
+                    _bb = (panel.figure_blocking or {}).get(f'textbox/{i}') or {}
+                    with ui.row().classes('light-layer w-full items-center flex-nowrap') \
+                            .style('gap: 4px; margin-left: 14px; width: calc(100% - 14px);'):
+                        letter_eye(f'textbox/{i}')
+                        ui.icon('crop_16_9').classes('text-sm')
+                        ui.label(_btext.splitlines()[0][:20]).classes('text-xs') \
+                            .style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+                        ui.space()
+                        for _fld, _tip, _dflt in (('fill', 'Box colour', TEXTBOX_DEFAULTS['fill']),
+                                                  ('ink', 'Text colour', TEXTBOX_DEFAULTS['ink'])):
+                            ui.color_input(value=_bb.get(_fld, _dflt)) \
+                                .props('dense borderless').style('width: 34px;') \
+                                .tooltip(_tip) \
+                                .on_value_change(lambda e, i=i, f=_fld: _box_write(i, **{f: e.value}))
+                        for _fld, _tip, _dflt, _mx in (('w', 'Width %', TEXTBOX_DEFAULTS['w'], 200),
+                                                       ('h', 'Height %', TEXTBOX_DEFAULTS['h'], 200),
+                                                       ('fs', 'Type size', TEXTBOX_DEFAULTS['fs'], 96)):
+                            ui.number(value=round(float(_bb.get(_fld, _dflt)), 1),
+                                      min=1, max=_mx, step=1, format='%g') \
+                                .props('dense borderless').style('width: 52px;') \
+                                .tooltip(_tip) \
+                                .on_value_change(lambda e, i=i, f=_fld:
+                                                 e.value is not None and _box_write(i, **{f: float(e.value)}))
+                        ui.button(icon='close').props('flat round dense size=xs') \
+                            .tooltip('Lift this text box off the page') \
+                            .on('click', lambda _, i=i: _drop_textbox(i))
+
                 # THE MAILBAG'S LETTER ROWS: one row per letter block, with
                 # its eye — the block's words live in the page description
                 for i, btext in enumerate(board_blocks):
@@ -2859,24 +3407,27 @@ def light_table(state: APPState, panel, scene, setting,
                             .style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
                         ui.space()
 
-                for i, d in enumerate(board_dialogue[:4]):
+                for i, d in enumerate(board_dialogue[:MAX_BALLOONS]):
                     with ui.row().classes('light-layer w-full items-center flex-nowrap') \
                             .style('gap: 4px; margin-left: 14px; width: calc(100% - 14px);'):
                         letter_eye(f'balloon/{i}')
                         ui.icon('chat_bubble').classes('text-sm')
                         others = [s for s in cast_ids if s != d.character_id]
                         if others:
-                            # hand the balloon to another speaker in one click
-                            spk = ui.button(d.character_id.replace('-', ' ')) \
+                            # hand the balloon to another speaker in one click.
+                            # WHO SPEAKS WEARS A NAME: character_id is an opaque
+                            # id — resolve it the way every other row does, or
+                            # the rail reads out raw guids.
+                            spk = ui.button(char_display_name(storage, series_id, d.character_id, _char_names)) \
                                 .props('flat dense no-caps size=sm') \
                                 .tooltip('Who speaks — click to hand this balloon to someone else')
                             with spk:
                                 with ui.menu():
                                     for s in others:
-                                        ui.menu_item(s.replace('-', ' '),
+                                        ui.menu_item(char_display_name(storage, series_id, s, _char_names),
                                                      on_click=lambda _, s=s, i=i: reassign_balloon(i, s))
                         else:
-                            ui.label(d.character_id.replace('-', ' ')).classes('text-xs text-bold')
+                            ui.label(char_display_name(storage, series_id, d.character_id, _char_names)).classes('text-xs text-bold')
                         ui.label(d.text[:22]) \
                             .classes('text-xs').style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
                         ui.space()
@@ -2913,10 +3464,10 @@ def light_table(state: APPState, panel, scene, setting,
                                 .style('overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
                             ui.space()
 
-                            def drop_caption(n=n, pos=pos, i=i):
+                            def drop_caption(pos=pos, i=i):
                                 fresh_board(storage, panel)
                                 snapshot_board(storage, panel, "the letters before a caption was removed")
-                                panel.narration = [x for x in panel.narration if x is not n]
+                                panel.narration = drop_narration_at(panel.narration, pos, i)
                                 # keep caption blocking aligned, same as balloons
                                 remap_letter_blocking(f'caption/{pos}/', i)
                                 storage.update_object(panel)
@@ -2924,7 +3475,7 @@ def light_table(state: APPState, panel, scene, setting,
                                 _receipt('✂️ removed a narrator box')
                                 state.refresh_details()
                             ui.button(icon='close').props('flat round dense size=xs') \
-                                .tooltip('Remove this narrator box').on('click', lambda _, n=n: drop_caption(n))
+                                .tooltip('Remove this narrator box').on('click', lambda _: drop_caption())
             # NOTHING auto-lists here: a prop reaches the table only when the
             # person deliberately places it (or the agent builds a rough board).
             # THE STACK IS THE Z-ORDER: drag rows to restack (top prints
@@ -3151,7 +3702,7 @@ def light_table(state: APPState, panel, scene, setting,
                     def pick_variant(ref=f["ref"]):
                         # click the acetate to swap which variant they wear
                         from gui.selection import SelectionItem, SelectedKind
-                        itm = SelectionItem(name=_char_names.get(ref.character_id, ref.character_id),
+                        itm = SelectionItem(name=char_display_name(storage, series_id, ref.character_id, _char_names),
                                             id=f"{series_id}/{ref.character_id}/{ref.variant_id}",
                                             kind=SelectedKind.CHARACTER_REFERENCE)
                         state.change_selection(new=[*state.selection, itm])
@@ -3162,8 +3713,8 @@ def light_table(state: APPState, panel, scene, setting,
                             .on('click', lambda _, ref=f["ref"]: pick_variant(ref))
                     else:
                         ui.icon('person').classes('text-lg').style('width: 40px; text-align: center;')
-                    name_lbl = (_char_names.get(f["ref"].character_id)
-                                or f["ref"].character_id.replace('-', ' ')).title()
+                    name_lbl = char_display_name(storage, series_id,
+                                                 f["ref"].character_id, _char_names)
                     # does this look have a sheet inked in THIS board's style?
                     _board_style = getattr(scene, 'style_id', None) if scene is not None \
                         else getattr(panel, 'style_id', None)
@@ -3230,7 +3781,7 @@ def light_table(state: APPState, panel, scene, setting,
                             if not (c.character_id == ref.character_id and c.variant_id == ref.variant_id)]
                         storage.update_object(panel)
 
-                        _receipt(f"✂️ removed **{_char_names.get(ref.character_id, ref.character_id)}** "
+                        _receipt(f"✂️ removed **{char_display_name(storage, series_id, ref.character_id, _char_names)}** "
                                  f"from this panel")
                         state.refresh_details()
                     ui.button(icon='close').props('flat round dense size=xs') \
@@ -3252,12 +3803,11 @@ def light_table(state: APPState, panel, scene, setting,
                         and ((fresh.figure_blocking or {}).get(k) or {}).get('on', 1)
                         and fkeys[k]["img"]]
                 W, H = DIMS[panel.aspect.value]
-                if has_plate:
-                    plate_path = (panel.figure_images or {}).get('background/plate')
-                    base = base_canvas(panel.aspect.value,
-                                       plate_path if (plate_path and os.path.exists(plate_path)) else None)
-                else:
-                    base = base_canvas(panel.aspect.value, None, transparent=True)
+                # the plate rides in `live` with the other acetates — putting it
+                # in the base as well painted it twice, once at a framing the
+                # author never chose.  A merged group is itself an acetate, so
+                # the base stays clear.
+                base = base_canvas(panel.aspect.value, None, transparent=True)
                 boxes = paste_acetates(base, panel.aspect.value,
                                        [(m["img"], {**m["blocking"],
                                                     **((fresh.figure_blocking or {}).get(m["key"]) or {})})
@@ -3749,30 +4299,82 @@ def light_table(state: APPState, panel, scene, setting,
                 with studio_dialog('Lay a background on the table',
                                    min_w=480, max_w=720, scroll=True) as dlg:
                     _can_shot = not (cover_mode or insert_mode)  # shots pin to a scene
+
+                    # THE LOOKS ALREADY IN THIS BOOK COME FIRST.  Dressing files
+                    # its result on the BOARD, not back onto the setting's shot
+                    # list, so most of a book's looks live on panels and nowhere
+                    # else.  Re-using one is a selection: one click, no re-ink.
+                    _looks = looks_in_hand(storage, panel)
+                    if _looks:
+                        ui.label('Looks already in this book — one click, no re-inking') \
+                            .classes('caption-box caption-box-sm')
+                        with ui.row().classes('w-full items-start').style('gap: 8px;'):
+                            for _lp, _lwhere in _looks:
+                                with ui.column().classes('items-stretch').style('gap: 4px; width: 150px;'):
+                                    with ui.card().classes('soft-card p-1 cursor-pointer') \
+                                            .style('width: 150px;') as _lcard:
+                                        ui.image(source=_src(_lp)).style('height: 80px;').props('fit=cover')
+                                        _lbl = ', '.join(_lwhere[:4]) + ('…' if len(_lwhere) > 4 else '')
+                                        ui.label(f'on {_lbl}').classes('text-xs text-center w-full')
+
+                                    def _lay_look(pth=_lp):
+                                        dlg.close()
+                                        _lay_plate(state, panel, pth)
+                                        table_receipt(state, '🏔 laid a look already in this book '
+                                                             'on this board (no re-inking)')
+                                        state.refresh_details()
+                                    _lcard.tooltip('Lay this exact look on this board') \
+                                        .on('click', lambda _, pth=_lp: _lay_look(pth))
+                        ui.label('…or an establishing set').classes('caption-box caption-box-sm q-mt-md')
+
+                    # THIS IS A MENU OF LOOKS THAT EXIST.  A pick pastes art, it
+                    # never inks — so a look with no art in this style is shown
+                    # plainly as undrawn instead of pretending to be pickable
+                    # (it used to hand back the establishing master).
+                    from helpers.masters import master_for as _art_for
+                    _style_id = (getattr(scene, 'style_id', None) if scene is not None
+                                 else getattr(panel, 'style_id', None)) or 'vintage-four-color'
                     with ui.row().classes('w-full items-start').style('gap: 8px;'):
                         for s in storage.read_all_objects(Setting, primary_key={"series_id": series_id}, order_by="name"):
-                            img = next((i for i in (s.images or {}).values() if i and os.path.exists(i)), None)
+                            img, _ = _art_for(s, _style_id, panel.aspect)
+                            img = img if (img and os.path.exists(img)) else None
                             with ui.column().classes('items-stretch').style('gap: 4px; width: 150px;'):
-                                with ui.card().classes('soft-card p-1 cursor-pointer').style('width: 150px;') as card:
+                                with ui.card().classes('soft-card p-1').style('width: 150px;') as card:
                                     if img:
                                         ui.image(source=img).style('height: 80px;').props('fit=cover')
-                                    ui.label(s.name.title() + '  · establishing').classes('text-xs text-center w-full')
+                                    ui.label(s.name.title() + ('  · establishing' if img else '  · undrawn')) \
+                                        .classes('text-xs text-center w-full')
+                                if img:
+                                    card.classes('cursor-pointer')
 
-                                def lay(s=s):
-                                    dlg.close()
-                                    lay_background_on_table(state, scene, panel, s)
-                                card.on('click', lambda _, s=s: lay(s))
+                                    def lay(s=s):
+                                        dlg.close()
+                                        lay_background_on_table(state, scene, panel, s)
+                                    card.on('click', lambda _, s=s: lay(s))
+                                else:
+                                    card.style('opacity: .5;').tooltip(
+                                        f"{s.name} has no master in this style yet — "
+                                        f"dress it or build it to draw one")
 
                                 # SHOTS of this set — angle/time re-frames, one click
-                                # each (a shot without art yet falls back to the master)
+                                # each.  An undrawn shot is dimmed: picking a look
+                                # never starts a render, and never silently serves
+                                # the establishing master in the shot's place.
                                 for sh in ((getattr(s, 'shots', None) or []) if _can_shot else []):
-                                    def lay_shot(s=s, sh=sh):
-                                        dlg.close()
-                                        lay_background_on_table(state, scene, panel, s, sh)
-                                    ui.chip(sh.name, icon='photo_camera') \
-                                        .props('dense outline clickable size=sm') \
-                                        .tooltip(f"Use the '{sh.name}' shot of {s.name}") \
-                                        .on('click', lambda _, s=s, sh=sh: lay_shot(s, sh))
+                                    _sh_art, _ = _art_for(sh, _style_id, panel.aspect)
+                                    if _sh_art and os.path.exists(_sh_art):
+                                        def lay_shot(s=s, sh=sh):
+                                            dlg.close()
+                                            lay_background_on_table(state, scene, panel, s, sh)
+                                        ui.chip(sh.name, icon='photo_camera') \
+                                            .props('dense outline clickable size=sm') \
+                                            .tooltip(f"Use the '{sh.name}' shot of {s.name}") \
+                                            .on('click', lambda _, s=s, sh=sh: lay_shot(s, sh))
+                                    else:
+                                        ui.chip(sh.name, icon='photo_camera') \
+                                            .props('dense outline size=sm').style('opacity: .45;') \
+                                            .tooltip(f"'{sh.name}' hasn't been drawn in this style "
+                                                     f"yet — dress {s.name} to make this look")
 
                     # BUILD A NEW SET right from the board: name it, sketch
                     # it, and its master background goes straight to the
@@ -3795,15 +4397,22 @@ def light_table(state: APPState, panel, scene, setting,
                                         interior=bool(s_int.value), props=[], images={})
                         storage.create_object(data=new_s)
                         dlg.close()
-                        lay_background_on_table(state, scene, panel, new_s)
+                        # BUILDING IS THE CREATION ACT: it inks, once, and the
+                        # master lays itself on this board when it lands.  (It
+                        # used to also call the SELECTION path on a set with no
+                        # art yet, which inked the same master a second time.)
                         style_id = getattr(scene, 'style_id', None) or 'vintage-four-color'
                         from agentic.tools.imaging import generate_setting_background_body
                         from helpers.render_queue import enqueue_renders
+                        table_receipt(state, f"🖌 building **{name}** — its master lays itself "
+                                             f"on this board when it lands")
                         enqueue_renders(state, [(
                             f"master background — {name} in {style_id} ({panel.aspect.value})",
                             lambda: generate_setting_background_body(state, series_id,
                                                                      new_s.setting_id, style_id,
                                                                      panel.aspect),
+                            lay_when_inked(state, panel, new_s.setting_id, series_id,
+                                           style_id, panel.aspect),
                         )], role='the Background Artist')
                     ui.button('Build the set & ink its master', icon='construction') \
                         .props('unelevated dense no-caps').classes('q-mt-sm') \
@@ -3957,6 +4566,19 @@ def light_table(state: APPState, panel, scene, setting,
                         .tooltip(f'The publisher\'s mark — lay the logo on this '
                                  f'{"cover" if cover_mode else "page"} as an acetate') \
                         .on('click', lambda _: lay_publisher_mark())
+                def new_textbox():
+                    # A BOX IS A BLOCK OF THE PAGE'S OWN WORDS.  Prose lives in
+                    # the sidecar; the blocking holds only the rectangle — so
+                    # adding a box is adding a block.
+                    fresh_board(storage, panel)
+                    blocks = letter_blocks(getattr(panel, 'page_text', None) or '', cap=999)
+                    blocks.append('Text…')
+                    panel.page_text = '\n\n'.join(blocks)
+                    storage.update_object(panel)
+                    _receipt('🔤 laid a text box — double-click it to write, '
+                             'drag its corners to size it')
+                    state.refresh_details()
+
                 def new_letters():
                     from schema.dialog import Dialogue, Narration, DialogueEmphasis, NarrationPosition
                     from gui.elements import studio_dialog
@@ -3968,7 +4590,7 @@ def light_table(state: APPState, panel, scene, setting,
                                 Dialogue(character_id=speaker, text='Say something…',
                                          emphasis=DialogueEmphasis.CHAT)]
                             storage.update_object(panel)
-                            _receipt(f"💬 laid a balloon for **{speaker}** — double-click it to write")
+                            _receipt(f"💬 laid a balloon for **{char_display_name(storage, series_id, speaker, _char_names)}** — double-click it to write")
                             dlg.close()
                             state.refresh_details()
 
@@ -3988,19 +4610,22 @@ def light_table(state: APPState, panel, scene, setting,
                             ui.label('A balloon — who speaks?').classes('text-sm q-mt-sm')
                             with ui.row().style('gap: 4px;'):
                                 for s in dict.fromkeys(speakers):
-                                    ui.chip(s.replace('-', ' ')).props('dense clickable outline') \
+                                    ui.chip(char_display_name(storage, series_id, s, _char_names)).props('dense clickable outline') \
                                         .on('click', lambda _, s=s: new_balloon(s))
                         ui.button('A narrator box', icon='notes').props('outline dense') \
                             .classes('q-mt-sm').on('click', lambda _: new_caption())
+                        if supports_boxes:
+                            ui.button('A text box', icon='crop_16_9').props('outline dense') \
+                                .classes('q-mt-sm').on('click', lambda _: (new_textbox(), dlg.close()))
                         ui.label('Then double-click the letters on the rough to write in place; '
                                  'the Letterer inks them when you ink the rough.') \
                             .classes('text-xs text-gray-500 q-mt-sm')
                     dlg.open()
 
-                if supports_letters:   # panels AND covers letter on the table
+                if supports_letters or supports_boxes:   # panels, covers AND full pages
                     ui.button(icon='chat_bubble').props('flat round dense size=sm') \
-                        .tooltip('Letters — lay a balloon or narrator box on the table') \
-                        .on('click', lambda _: new_letters())
+                        .tooltip('Letters — lay a balloon, narrator box or text box on the table') \
+                        .on('click', lambda _: new_letters() if supports_letters else new_textbox())
 
                 # CLEAR THE BOARD — rightmost in the bar.  Removes EVERYTHING
                 # from the table, no exceptions: the background/setting, every
@@ -4059,8 +4684,9 @@ def light_table(state: APPState, panel, scene, setting,
                 import io
                 from helpers.compositor import base_canvas, paste_acetates, collect_letters, paste_letters
                 fresh = storage.read_object(cls=type(panel), primary_key=panel.primary_key) or panel
-                base = base_canvas(panel.aspect.value,
-                                   background if (bg_layer["on"] and background) else None)
+                # the plate is one of `figures` — pasting it into the base too
+                # painted it twice, the lower copy ignoring its blocking
+                base = base_canvas(panel.aspect.value, None)
                 live = [f for f in figures if f["on"] and f["img"]]
                 paste_acetates(base, panel.aspect.value,
                                [(f["img"], {**f["blocking"],

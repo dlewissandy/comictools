@@ -55,3 +55,27 @@ def test_create_style_from_image_rejects_missing_file(storage, monkeypatch):
     note = asyncio.run(create_style_from_image.on_invoke_tool(
         wrapper, json.dumps({"name": "Nope", "image_locator": "/no/such/art.png"})))
     assert "not found" in str(note)
+
+
+def test_the_art_example_render_never_orphans_its_png(storage, mock_imaging):
+    """THE RENDER NAMES WHAT IT MINTED: a style that has never held an
+    example carries image=None.  The art-style writer used to assign
+    straight into that None — and it did so AFTER the picture was already
+    on the shelf, so the tool died with "'NoneType' object does not
+    support item assignment", the record kept no pointer, and the PNG sat
+    there belonging to nothing.  Every other example writer guards; this
+    one now does too."""
+    import agentic.tools.imaging as imaging
+    st = storage.read_all_objects(ComicStyle)[0]
+    st.image = None
+    storage.update_object(st)
+
+    state = SimpleNamespace(storage=storage, selection=[], is_dirty=False)
+    note = imaging._create_art_style_example_image_sync(
+        SimpleNamespace(context=state), st.style_id)
+
+    assert "created successfully" in note, note
+    fresh = storage.read_object(ComicStyle, {"style_id": st.style_id})
+    locator = (fresh.image or {}).get("art")
+    assert locator and os.path.exists(locator), \
+        "the record names the picture that was just minted — no orphan on the shelf"

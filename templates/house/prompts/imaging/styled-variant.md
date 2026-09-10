@@ -6,6 +6,18 @@ Render a multi-angle character model of {character_name} using the following inf
 # Artistic Style
 {style_description}
 
+# DRAWN IN THE STYLE
+This sheet is DRAWN IN THE STYLE ABOVE, not clean reference lineart.  The style's
+line quality, mark-making, palette and rendering rules apply in full and are never
+traded away for tidiness.  If the style calls for a visible pencil rough, searching
+strokes, open contours or deliberate overshoot, they MUST appear here.  If it calls
+for a reduced or non-local palette, use it rather than naturalistic local color.
+
+The neutral stance and consistency requirements below govern POSE, LAYOUT and the
+character's IDENTITY across views — what is drawn.  They never govern HOW it is
+drawn.  Consistency means the same person, wardrobe and colors in every view; it
+does not mean cleaner or more precise linework.
+
 # Guidelines
 * The image must have a landscape aspect ratio.
 * First row (75% of the image height), THREE poses of the character model:

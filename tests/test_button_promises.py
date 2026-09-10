@@ -46,8 +46,9 @@ def test_an_uploaded_picture_can_reach_a_panel():
 
 
 def test_the_sheet_grids_delete_button_has_its_tool():
-    """The styled-sheet grid posts 'delete the currently selected …' — the
-    styled-variant context must hold delete_styled_image."""
+    """THE TRASH RIDES THE PICTURE: each sheet card carries its own 🗑 and
+    strikes on the spot (no brief) — but the author can still ask for a
+    sheet in words, so the styled-variant context keeps delete_styled_image."""
     assert "delete_styled_image" in _names("styled-variant")
 
 
